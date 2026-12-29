@@ -1,0 +1,62 @@
+# name: test/sql/mock/quirks_firebird.test
+# description: default behaviour for Firebird
+# group: [mock_quirks_firebird]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=Firebird')
+
+# parameters: integers, DECIMAL, TIME, timestamps with their fraction, a time zone
+
+query IIIIII
+SELECT parameter, c_type, sql_type, column_size, decimal_digits, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?, ?, ?, ?, ?, ?',
+  params=row(42::TINYINT, 4200000000::BIGINT, 12.345::DECIMAL(10,3), '12:34:56.789'::TIME, '2020-02-29 12:34:56.123456'::TIMESTAMP,
+    '2020-02-29 12:34:56.123456789'::TIMESTAMP_NS, '2020-02-29 12:34:56.123456+00'::TIMESTAMPTZ))
+----
+1	SQL_C_STINYINT	SQL_TINYINT	0	0	42
+2	SQL_C_SBIGINT	SQL_BIGINT	0	0	4200000000
+3	SQL_C_CHAR	SQL_VARCHAR	6	0	12.345
+4	SQL_C_TYPE_TIME	SQL_TYPE_TIME	0	0	12:34:56
+5	SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	0	9	2020-02-29 12:34:56.123456000
+6	SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	0	9	2020-02-29 12:34:56.123456789
+7	SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	0	9	2020-02-29 12:34:56.123456000
+
+# text and binary data up to 4000 bytes and above
+
+query III
+SELECT parameter, sql_type, column_size FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?, ?, ?',
+  params=row(repeat('x', 2000), repeat('x', 2001), repeat('x', 4000)::BLOB, repeat('x', 4001)::BLOB))
+----
+1	SQL_WVARCHAR	2000
+2	SQL_WLONGVARCHAR	2001
+3	SQL_VARBINARY	4000
+4	SQL_LONGVARBINARY	4001
+
+# columns: DECIMAL, a DATE that is reported as a timestamp, long text
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+query IIIII
+SELECT a, b, c, typeof(c), length(d) FROM odbc_query(getvariable('conn'), $$COLUMNS a INTEGER, b DECIMAL(10,3), c TIMESTAMP NAMED 'DATE', d WLONGVARCHAR;
+  ROW 1, 12.345, ts'2020-02-29 12:34:56', repeat('x', 5000)$$)
+----
+1	12.345	2020-02-29 12:34:56	TIMESTAMP	5000
+
+query II
+SELECT call, CASE WHEN call <> 'SQLExecute' THEN detail END FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call <> 'SQLPrepare'
+----
+SQLExecute	NULL
+SQLGetData	1: SQL_C_SLONG
+SQLGetData	2: SQL_C_CHAR
+SQLGetData	3: SQL_C_TYPE_TIMESTAMP
+SQLGetData	4: SQL_C_WCHAR
+SQLGetData	4: SQL_C_WCHAR
+SQLFreeStmt	SQL_CLOSE
+SQLFreeStmt	SQL_CLOSE
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

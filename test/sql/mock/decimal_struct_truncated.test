@@ -1,0 +1,68 @@
+# name: test/sql/mock/decimal_struct_truncated.test
+# description: a warning of the driver that a decimal did not fit into SQL_NUMERIC_STRUCT
+# group: [mock_decimal_struct_truncated]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(38,2); ROW 1.23; WARN SQLGetData '01S07' 3 'Fractional truncation'$$)
+----
+Invalid Input Error: DECIMAL value fetched from the data source was truncated by the ODBC driver, it does not fit into SQL_NUMERIC_STRUCT, column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 38, scale: 2, source precision: 38, query: 'COLUMNS a DECIMAL(38,2); ROW 1.23; WARN SQLGetData '01S07' 3 'Fractional truncation'', diagnostics: '01S07(3): Fractional truncation'. Use 'decimal_columns_as_chars=TRUE' option to fetch DECIMAL values as text, or cast this column in the remote query to a narrower DECIMAL type.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(38,2); ROW 1.23; WARN SQLGetData '01004' 3 'Data truncated'$$)
+----
+Invalid Input Error: DECIMAL value fetched from the data source was truncated by the ODBC driver, it does not fit into SQL_NUMERIC_STRUCT, column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 38, scale: 2, source precision: 38, query: 'COLUMNS a DECIMAL(38,2); ROW 1.23; WARN SQLGetData '01004' 3 'Data truncated'', diagnostics: '01004(3): Data truncated'. Use 'decimal_columns_as_chars=TRUE' option to fetch DECIMAL values as text, or cast this column in the remote query to a narrower DECIMAL type.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(38,2); ROW 1.23; WARN SQLGetData '22003' 3 'Out of range'$$)
+----
+Invalid Input Error: DECIMAL value fetched from the data source was truncated by the ODBC driver, it does not fit into SQL_NUMERIC_STRUCT, column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 38, scale: 2, source precision: 38, query: 'COLUMNS a DECIMAL(38,2); ROW 1.23; WARN SQLGetData '22003' 3 'Out of range'', diagnostics: '22003(3): Out of range'. Use 'decimal_columns_as_chars=TRUE' option to fetch DECIMAL values as text, or cast this column in the remote query to a narrower DECIMAL type.
+
+# other warnings do not matter, nor do these for NULL
+
+query I
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(38,2); ROW 1.23; WARN SQLGetData '01000' 3 'General warning'$$)
+----
+1.23
+
+query I
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(38,2); ROW NULL; WARN SQLGetData '01S07' 3 'Fractional truncation'$$)
+----
+NULL
+
+# of several warnings only the last one counts
+
+query I
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(38,2); ROW 1.23; WARN SQLGetData '01S07' 3 'Fractional truncation', '01000' 4 'General warning'$$)
+----
+1.23
+
+# as text the value is not truncated
+
+query I
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(38,2); ROW 1.23$$, decimal_columns_as_chars=TRUE)
+----
+1.23
+
+# the driver fails when the value has more than 128 bits
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(38,0); ROW 1e39$$)
+----
+Invalid Input Error: 'SQLGetData' failed, C type: 2, column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 38, scale: 0, source precision: 38,  query: 'COLUMNS a DECIMAL(38,0); ROW 1e39', return: -1, diagnostics: '22003(0): [Mock] Numeric value out of range'
+
+# warnings of the fetch of bound columns are not looked at
+
+query I
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(38,2); ROW 1.23; WARN SQLFetch '01S07' 3 'Fractional truncation'$$, enable_columns_binding=TRUE)
+----
+1.23
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

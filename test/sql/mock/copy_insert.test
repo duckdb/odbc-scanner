@@ -1,0 +1,112 @@
+# name: test/sql/mock/copy_insert.test
+# description: the INSERT text of odbc_copy, by batch size and for the rest
+# group: [mock_copy_insert]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a, ''x'' AS "b c" FROM range(1)', dest_table='s.t')
+----
+true	1
+
+query III
+SELECT call, replace(detail, chr(10), '|'), parameters FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLPrepare', 'SQLExecute')
+----
+SQLPrepare	INSERT INTO s.t (|"a",|"b c"|) VALUES|(?,?)	NULL
+SQLExecute	INSERT INTO s.t (|"a",|"b c"|) VALUES|(?,?)	1, 'x'
+
+# full batches of 2 and a rest of 1
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), source_query='SELECT i::INTEGER AS a FROM range(5) r(i)', dest_table='t', batch_size=2)
+----
+true	5
+
+query III
+SELECT call, replace(detail, chr(10), '|'), parameters FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLPrepare', 'SQLExecute')
+----
+SQLPrepare	INSERT INTO t (|"a"|) VALUES|(?),|(?)	NULL
+SQLExecute	INSERT INTO t (|"a"|) VALUES|(?),|(?)	0, 1
+SQLExecute	INSERT INTO t (|"a"|) VALUES|(?),|(?)	2, 3
+SQLPrepare	INSERT INTO t (|"a"|) VALUES|(?)	NULL
+SQLExecute	INSERT INTO t (|"a"|) VALUES|(?)	4
+
+# a rest of several rows is inserted at once
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), source_query='SELECT i::INTEGER AS a FROM range(7) r(i)', dest_table='t', batch_size=4)
+----
+true	7
+
+query III
+SELECT call, replace(detail, chr(10), '|'), parameters FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLPrepare', 'SQLExecute')
+----
+SQLPrepare	INSERT INTO t (|"a"|) VALUES|(?),|(?),|(?),|(?)	NULL
+SQLExecute	INSERT INTO t (|"a"|) VALUES|(?),|(?),|(?),|(?)	0, 1, 2, 3
+SQLPrepare	INSERT INTO t (|"a"|) VALUES|(?),|(?),|(?)	NULL
+SQLExecute	INSERT INTO t (|"a"|) VALUES|(?),|(?),|(?)	4, 5, 6
+
+# single rows
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), source_query='SELECT i::INTEGER AS a, NULL::INTEGER AS b FROM range(3) r(i)', dest_table='t', batch_size=1)
+----
+true	3
+
+query III
+SELECT call, replace(detail, chr(10), '|'), parameters FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLPrepare', 'SQLExecute')
+----
+SQLPrepare	INSERT INTO t (|"a",|"b"|) VALUES|(?,?)	NULL
+SQLExecute	INSERT INTO t (|"a",|"b"|) VALUES|(?,?)	0, NULL
+SQLExecute	INSERT INTO t (|"a",|"b"|) VALUES|(?,?)	1, NULL
+SQLExecute	INSERT INTO t (|"a",|"b"|) VALUES|(?,?)	2, NULL
+
+# 16 rows by default
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), source_query='SELECT i::INTEGER AS a FROM range(100) r(i)', dest_table='t')
+----
+true	100
+
+query II
+SELECT len(string_split(parameters, ',')) AS "rows", count(*) FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLExecute' GROUP BY "rows" ORDER BY "rows"
+----
+4	1
+16	6
+
+# other quotes and none
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a, 2 AS b', dest_table='t', column_quotes='`')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a, 2 AS b', dest_table='t', column_quotes='')
+
+query I
+SELECT replace(detail, chr(10), '|') FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLPrepare'
+----
+INSERT INTO t (|`a`,|`b`|) VALUES|(?,?)
+INSERT INTO t (|a,|b|) VALUES|(?,?)
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

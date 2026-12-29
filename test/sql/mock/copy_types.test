@@ -1,0 +1,113 @@
+# name: test/sql/mock/copy_types.test
+# description: how the source types are bound and written
+# group: [mock_copy_types]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT true AS a, 1::TINYINT AS b, 2::UTINYINT AS c, 3::SMALLINT AS d, 4::USMALLINT AS e, 5::INTEGER AS f, 6::UINTEGER AS g, 7::BIGINT AS h, 8::UBIGINT AS i,
+  1.5::FLOAT AS j, 2.5::DOUBLE AS k, 12.34::DECIMAL(4,2) AS l, 12345.678::DECIMAL(9,3) AS m, 123456789.123456::DECIMAL(18,6) AS n, -1.23::DECIMAL(38,2) AS o', dest_table='t')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT ''text ü😀'' AS a, ''\x00\xFF''::BLOB AS b, ''00112233-4455-6677-8899-aabbccddeeff''::UUID AS c, ''2020-02-29''::DATE AS d, ''12:34:56.789''::TIME AS e,
+  ''2020-02-29 12:34:56.123456''::TIMESTAMP AS f, ''2020-02-29 12:34:56.123456789''::TIMESTAMP_NS AS g, ''2020-02-29 12:34:56+02''::TIMESTAMPTZ AS h', dest_table='t')
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLBindParameter'
+----
+SQLBindParameter	1: SQL_C_BIT to SQL_BIT(0, 0)
+SQLBindParameter	2: SQL_C_STINYINT to SQL_TINYINT(0, 0)
+SQLBindParameter	3: SQL_C_UTINYINT to SQL_TINYINT(0, 0)
+SQLBindParameter	4: SQL_C_SSHORT to SQL_SMALLINT(0, 0)
+SQLBindParameter	5: SQL_C_USHORT to SQL_SMALLINT(0, 0)
+SQLBindParameter	6: SQL_C_SLONG to SQL_INTEGER(0, 0)
+SQLBindParameter	7: SQL_C_ULONG to SQL_INTEGER(0, 0)
+SQLBindParameter	8: SQL_C_SBIGINT to SQL_BIGINT(0, 0)
+SQLBindParameter	9: SQL_C_UBIGINT to SQL_BIGINT(0, 0)
+SQLBindParameter	10: SQL_C_FLOAT to SQL_FLOAT(0, 0)
+SQLBindParameter	11: SQL_C_DOUBLE to SQL_DOUBLE(0, 0)
+SQLBindParameter	12: SQL_C_NUMERIC to SQL_NUMERIC(4, 2)
+SQLBindParameter	13: SQL_C_NUMERIC to SQL_NUMERIC(9, 3)
+SQLBindParameter	14: SQL_C_NUMERIC to SQL_NUMERIC(18, 6)
+SQLBindParameter	15: SQL_C_NUMERIC to SQL_NUMERIC(38, 2)
+SQLBindParameter	1: SQL_C_WCHAR to SQL_WVARCHAR(8, 0)
+SQLBindParameter	2: SQL_C_BINARY to SQL_VARBINARY(2, 0)
+SQLBindParameter	3: SQL_C_GUID to SQL_GUID(16, 0)
+SQLBindParameter	4: SQL_C_TYPE_DATE to SQL_TYPE_DATE(0, 0)
+SQLBindParameter	5: SQL_C_TYPE_TIME to SQL_TYPE_TIME(0, 0)
+SQLBindParameter	6: SQL_C_TYPE_TIMESTAMP to SQL_TYPE_TIMESTAMP(0, 9)
+SQLBindParameter	7: SQL_C_TYPE_TIMESTAMP to SQL_TYPE_TIMESTAMP(0, 9)
+SQLBindParameter	8: SQL_C_TYPE_TIMESTAMP to SQL_TYPE_TIMESTAMP(0, 9)
+
+query I
+SELECT parameters FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLExecute' AND detail LIKE 'INSERT%'
+----
+1, 1, 2, 3, 4, 5, 6, 7, 8, 1.5, 2.5, 12.34, 12345.678, 123456789.123456, -1.23
+'text ü😀', x'00FF', g'00112233-4455-6677-8899-AABBCCDDEEFF', d'2020-02-29', t'12:34:56', ts'2020-02-29 12:34:56.123456000', ts'2020-02-29 12:34:56.123456789', ts'2020-02-29 10:34:56'
+
+# NULL of any type
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT NULL::INTEGER AS a, NULL::VARCHAR AS b, NULL::DECIMAL(5,1) AS c, NULL::BLOB AS d, NULL::TIMESTAMP AS e, NULL AS f', dest_table='t')
+
+query I
+SELECT detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLBindParameter'
+----
+1: SQL_C_DEFAULT to SQL_UNKNOWN_TYPE(1, 0)
+2: SQL_C_DEFAULT to SQL_UNKNOWN_TYPE(1, 0)
+3: SQL_C_DEFAULT to SQL_UNKNOWN_TYPE(1, 0)
+4: SQL_C_DEFAULT to SQL_UNKNOWN_TYPE(1, 0)
+5: SQL_C_DEFAULT to SQL_UNKNOWN_TYPE(1, 0)
+6: SQL_C_DEFAULT to SQL_UNKNOWN_TYPE(1, 0)
+
+query I
+SELECT parameters FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLExecute' AND detail LIKE 'INSERT%'
+----
+NULL, NULL, NULL, NULL, NULL, NULL
+
+# unsupported types
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1::HUGEINT AS a', dest_table='t')
+----
+Invalid Input Error: Cannot extract parameters from STRUCT: specified type is not supported, id: 50, index: 0
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a, [1] AS b', dest_table='t')
+----
+Invalid Input Error: Cannot extract parameters from STRUCT: specified type is not supported, id: 101, index: 1
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT INTERVAL 1 DAY AS a', dest_table='t')
+----
+Invalid Input Error: Cannot extract parameters from STRUCT: specified type is not supported, id: 27, index: 0
+
+# options for parameters
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a, 1.5::DECIMAL(5,1) AS b', dest_table='t', integral_params_as_decimals=TRUE)
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a, 1.5::DECIMAL(5,1) AS b', dest_table='t', decimal_params_as_chars=TRUE)
+
+query I
+SELECT detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLBindParameter'
+----
+1: SQL_C_NUMERIC to SQL_NUMERIC(18, 0)
+2: SQL_C_NUMERIC to SQL_NUMERIC(5, 1)
+1: SQL_C_SLONG to SQL_INTEGER(0, 0)
+2: SQL_C_CHAR to SQL_VARCHAR(3, 0)
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

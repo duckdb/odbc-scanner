@@ -1,0 +1,43 @@
+# name: test/sql/mock/option_timestamp_columns_with_typename_date.test
+# description: timestamp_columns_with_typename_date_as_date overrides the default of the DBMS
+# group: [mock_option_timestamp_columns_with_typename_date]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query II
+SELECT a, typeof(a) FROM odbc_query(getvariable('conn'), $$COLUMNS a TIMESTAMP NAMED 'DATE'; ROW ts'2020-02-29 12:34:56'; ROW NULL$$, timestamp_columns_with_typename_date_as_date=TRUE)
+----
+2020-02-29	DATE
+NULL	DATE
+
+# only for this name and the verbose type SQL_DATETIME
+
+query II
+SELECT typeof(a), typeof(b) FROM odbc_query(getvariable('conn'), $$COLUMNS a TIMESTAMP NAMED 'TIMESTAMP', b TIMESTAMP NAMED 'date'; ROW NULL, NULL$$, timestamp_columns_with_typename_date_as_date=TRUE)
+----
+TIMESTAMP	TIMESTAMP
+
+query I
+SELECT typeof(a) FROM odbc_query(getvariable('conn'), $$COLUMNS a TIMESTAMP NAMED 'DATE' VERBOSE 93; ROW NULL$$, timestamp_columns_with_typename_date_as_date=TRUE)
+----
+TIMESTAMP
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=Oracle')
+
+query II
+SELECT a, typeof(a) FROM odbc_query(getvariable('conn'), $$COLUMNS a TIMESTAMP NAMED 'DATE'; ROW ts'2020-02-29 12:34:56'; ROW NULL$$, timestamp_columns_with_typename_date_as_date=FALSE)
+----
+2020-02-29 12:34:56	TIMESTAMP
+NULL	TIMESTAMP
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

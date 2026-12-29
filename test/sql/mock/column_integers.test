@@ -1,0 +1,112 @@
+# name: test/sql/mock/column_integers.test
+# description: integer columns, read by SQLGetData and through bound columns
+# group: [mock_column_integers]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query IIII
+SELECT * FROM odbc_query(getvariable('conn'), $$COLUMNS a TINYINT, b SMALLINT, c INTEGER, d BIGINT;
+  ROW -128, -32768, -2147483648, -9223372036854775808; ROW 127, 32767, 2147483647, 9223372036854775807; ROW NULL, NULL, NULL, NULL$$)
+----
+-128	-32768	-2147483648	-9223372036854775808
+127	32767	2147483647	9223372036854775807
+NULL	NULL	NULL	NULL
+
+query IIII
+SELECT * FROM odbc_query(getvariable('conn'), $$COLUMNS a TINYINT, b SMALLINT, c INTEGER, d BIGINT;
+  ROW -128, -32768, -2147483648, -9223372036854775808; ROW 127, 32767, 2147483647, 9223372036854775807; ROW NULL, NULL, NULL, NULL$$,
+  enable_columns_binding=TRUE)
+----
+-128	-32768	-2147483648	-9223372036854775808
+127	32767	2147483647	9223372036854775807
+NULL	NULL	NULL	NULL
+
+query IIII
+SELECT * FROM odbc_query(getvariable('conn'), $$COLUMNS a TINYINT UNSIGNED, b SMALLINT UNSIGNED, c INTEGER UNSIGNED, d BIGINT UNSIGNED;
+  ROW 0, 0, 0, 0; ROW 255, 65535, 4294967295, 18446744073709551615; ROW NULL, NULL, NULL, NULL$$)
+----
+0	0	0	0
+255	65535	4294967295	18446744073709551615
+NULL	NULL	NULL	NULL
+
+query IIII
+SELECT * FROM odbc_query(getvariable('conn'), $$COLUMNS a TINYINT UNSIGNED, b SMALLINT UNSIGNED, c INTEGER UNSIGNED, d BIGINT UNSIGNED;
+  ROW 0, 0, 0, 0; ROW 255, 65535, 4294967295, 18446744073709551615; ROW NULL, NULL, NULL, NULL$$,
+  enable_columns_binding=TRUE)
+----
+0	0	0	0
+255	65535	4294967295	18446744073709551615
+NULL	NULL	NULL	NULL
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE FROM odbc_query(getvariable('conn'), $$COLUMNS a TINYINT, b SMALLINT, c INTEGER, d BIGINT,
+  e TINYINT UNSIGNED, f SMALLINT UNSIGNED, g INTEGER UNSIGNED, h BIGINT UNSIGNED$$))
+----
+a	TINYINT
+b	SMALLINT
+c	INTEGER
+d	BIGINT
+e	UTINYINT
+f	USMALLINT
+g	UINTEGER
+h	UBIGINT
+
+# the requested C types
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$COLUMNS a TINYINT, b SMALLINT, c INTEGER, d BIGINT, e TINYINT UNSIGNED, f SMALLINT UNSIGNED, g INTEGER UNSIGNED,
+  h BIGINT UNSIGNED; ROW 1, 2, 3, 4, 5, 6, 7, 8$$)
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLBindCol', 'SQLGetData')
+----
+SQLGetData	1: SQL_C_STINYINT
+SQLGetData	2: SQL_C_SSHORT
+SQLGetData	3: SQL_C_SLONG
+SQLGetData	4: SQL_C_SBIGINT
+SQLGetData	5: SQL_C_UTINYINT
+SQLGetData	6: SQL_C_USHORT
+SQLGetData	7: SQL_C_ULONG
+SQLGetData	8: SQL_C_UBIGINT
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$COLUMNS a TINYINT, b SMALLINT, c INTEGER, d BIGINT, e TINYINT UNSIGNED, f SMALLINT UNSIGNED, g INTEGER UNSIGNED,
+  h BIGINT UNSIGNED; ROW 1, 2, 3, 4, 5, 6, 7, 8$$, enable_columns_binding=TRUE)
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLBindCol', 'SQLGetData')
+----
+SQLBindCol	1: SQL_C_TINYINT
+SQLBindCol	2: SQL_C_SSHORT
+SQLBindCol	3: SQL_C_SLONG
+SQLBindCol	4: SQL_C_SBIGINT
+SQLBindCol	5: SQL_C_UTINYINT
+SQLBindCol	6: SQL_C_USHORT
+SQLBindCol	7: SQL_C_ULONG
+SQLBindCol	8: SQL_C_UBIGINT
+
+# a value outside of the range is an error of the driver
+
+statement error
+FROM odbc_query(getvariable('conn'), 'COLUMNS a TINYINT; ROW 200')
+----
+Invalid Input Error: 'SQLGetData' failed, C type: -26, column index: 1, column type: code: -6, concise type: -6, type name: 'TINYINT', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a TINYINT; ROW 200', return: -1, diagnostics: '22003(0): [Mock] Numeric value out of range'
+
+statement error
+FROM odbc_query(getvariable('conn'), 'COLUMNS a TINYINT; ROW 200', enable_columns_binding=TRUE)
+----
+Invalid Input Error: 'SQLFetch' failed, query: 'COLUMNS a TINYINT; ROW 200', return: -1, diagnostics: '22003(0): [Mock] Numeric value out of range'
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

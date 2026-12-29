@@ -1,0 +1,43 @@
+# name: test/sql/mock/copy_chunks.test
+# description: results row by row of the source chunks
+# group: [mock_copy_chunks]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query III
+SELECT completed, rows_processed, table_ddl FROM odbc_copy(getvariable('conn'), source_query='SELECT i::INTEGER AS a FROM range(5000) r(i)', dest_table='t', batch_size=2048)
+----
+false	2048	NULL
+false	4096	NULL
+true	5000	NULL
+
+# every value arrives exactly once
+
+query III
+SELECT count(*), sum(v::BIGINT), count(DISTINCT v) FROM (SELECT unnest(string_split(parameters, ', ')) AS v FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLExecute' AND parameters IS NOT NULL)
+----
+5000	12497500	5000
+
+query I
+SELECT len(string_split(parameters, ',')) FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLExecute' AND parameters IS NOT NULL
+----
+2048
+2048
+904
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t'))
+----
+completed	BOOLEAN
+rows_processed	UBIGINT
+elapsed_seconds	FLOAT
+rows_per_second	FLOAT
+table_ddl	VARCHAR
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

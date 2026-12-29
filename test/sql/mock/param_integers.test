@@ -1,0 +1,62 @@
+# name: test/sql/mock/param_integers.test
+# description: integer parameters: C types, SQL types and values
+# group: [mock_param_integers]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query IIIII
+SELECT c_type, sql_type, column_size, indicator, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?, ?, ?, ?, ?, ?, ?',
+  params=row((-128)::TINYINT, 255::UTINYINT, (-32768)::SMALLINT, 65535::USMALLINT, (-2147483648)::INTEGER, 4294967295::UINTEGER,
+    (-9223372036854775808)::BIGINT, 18446744073709551615::UBIGINT))
+----
+SQL_C_STINYINT	SQL_TINYINT	0	1	-128
+SQL_C_UTINYINT	SQL_TINYINT	0	1	255
+SQL_C_SSHORT	SQL_SMALLINT	0	2	-32768
+SQL_C_USHORT	SQL_SMALLINT	0	2	65535
+SQL_C_SLONG	SQL_INTEGER	0	4	-2147483648
+SQL_C_ULONG	SQL_INTEGER	0	4	4294967295
+SQL_C_SBIGINT	SQL_BIGINT	0	8	-9223372036854775808
+SQL_C_UBIGINT	SQL_BIGINT	0	8	18446744073709551615
+
+# an integer type that the driver expects is used instead of the one of the value
+
+query III
+SELECT c_type, sql_type, value FROM odbc_query(getvariable('conn'), 'BINDINGS ? BIGINT, ? BIGINT, ? TINYINT, ? SMALLINT, ? INTEGER, ? INTEGER, ? SMALLINT, ? TINYINT',
+  params=row(1::TINYINT, 2::UTINYINT, 3::SMALLINT, 4::USMALLINT, 5::INTEGER, 6::UINTEGER, 7::BIGINT, 8::UBIGINT))
+----
+SQL_C_STINYINT	SQL_BIGINT	1
+SQL_C_UTINYINT	SQL_BIGINT	2
+SQL_C_SSHORT	SQL_TINYINT	3
+SQL_C_USHORT	SQL_SMALLINT	4
+SQL_C_SLONG	SQL_INTEGER	5
+SQL_C_ULONG	SQL_INTEGER	6
+SQL_C_SBIGINT	SQL_SMALLINT	7
+SQL_C_UBIGINT	SQL_TINYINT	8
+
+# other types are not taken over
+
+query III
+SELECT c_type, sql_type, value FROM odbc_query(getvariable('conn'), 'BINDINGS ? DECIMAL(10,2), ? DOUBLE, ? DATE, ? VARBINARY', params=row(1::TINYINT, 2::SMALLINT, 3::INTEGER, 4::BIGINT))
+----
+SQL_C_STINYINT	SQL_TINYINT	1
+SQL_C_SSHORT	SQL_SMALLINT	2
+SQL_C_SLONG	SQL_INTEGER	3
+SQL_C_SBIGINT	SQL_BIGINT	4
+
+statement error
+FROM odbc_query(getvariable('conn'), 'BINDINGS ?', params=row(1::HUGEINT))
+----
+Binder Error: Cannot extract parameters from STRUCT value: specified type is not supported, ID: 50, index: 0
+
+statement error
+FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?', params=row(1, 1::UHUGEINT))
+----
+Binder Error: Cannot extract parameters from STRUCT value: specified type is not supported, ID: 49, index: 1
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

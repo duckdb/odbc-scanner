@@ -1,0 +1,61 @@
+# name: test/sql/mock/option_timestamp_max_fraction_precision.test
+# description: timestamp_max_fraction_precision limits the digits of timestamp parameters
+# group: [mock_option_timestamp_max_fraction_precision]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query II
+SELECT decimal_digits, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?', params=row('2020-02-29 12:34:56.123456789'::TIMESTAMP_NS, '2020-02-29 12:34:56.999999'::TIMESTAMP), timestamp_max_fraction_precision=9)
+----
+9	2020-02-29 12:34:56.123456789
+9	2020-02-29 12:34:56.999999000
+
+query II
+SELECT decimal_digits, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?', params=row('2020-02-29 12:34:56.123456789'::TIMESTAMP_NS, '2020-02-29 12:34:56.999999'::TIMESTAMP), timestamp_max_fraction_precision=7)
+----
+7	2020-02-29 12:34:56.123456700
+7	2020-02-29 12:34:56.999999000
+
+query II
+SELECT decimal_digits, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?', params=row('2020-02-29 12:34:56.123456789'::TIMESTAMP_NS, '2020-02-29 12:34:56.999999'::TIMESTAMP), timestamp_max_fraction_precision=3)
+----
+3	2020-02-29 12:34:56.123000000
+3	2020-02-29 12:34:56.999000000
+
+query II
+SELECT decimal_digits, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?', params=row('2020-02-29 12:34:56.123456789'::TIMESTAMP_NS, '2020-02-29 12:34:56.999999'::TIMESTAMP), timestamp_max_fraction_precision=0)
+----
+0	2020-02-29 12:34:56
+0	2020-02-29 12:34:56
+
+# the limit counts digits from the first one that is not zero
+
+query I
+SELECT value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?', params=row('2020-02-29 12:34:56.012345678'::TIMESTAMP_NS, '2020-02-29 12:34:56.000123'::TIMESTAMP), timestamp_max_fraction_precision=3)
+----
+2020-02-29 12:34:56.012300000
+2020-02-29 12:34:56.000123000
+
+statement error
+FROM odbc_query(getvariable('conn'), 'BINDINGS ?', params=row(1), timestamp_max_fraction_precision=10)
+----
+Binder Error: Invalid value for user option 'timestamp_max_fraction_precision': 10, max value: 9
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=Microsoft SQL Server')
+
+query II
+SELECT decimal_digits, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?', params=row('2020-02-29 12:34:56.123456789'::TIMESTAMP_NS), timestamp_max_fraction_precision=9)
+----
+9	2020-02-29 12:34:56.123456789
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

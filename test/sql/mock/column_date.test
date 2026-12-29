@@ -1,0 +1,34 @@
+# name: test/sql/mock/column_date.test
+# description: date columns, read by SQLGetData and through bound columns
+# group: [mock_column_date]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query II
+SELECT a, typeof(a) FROM odbc_query(getvariable('conn'), $$COLUMNS a DATE; ROW d'2020-02-29'; ROW d'1969-12-31'; ROW d'0001-01-01'; ROW d'9999-12-31'; ROW d'-0044-03-15'; ROW NULL$$)
+----
+2020-02-29	DATE
+1969-12-31	DATE
+0001-01-01	DATE
+9999-12-31	DATE
+0045-03-15 (BC)	DATE
+NULL	DATE
+
+query I
+SELECT a FROM odbc_query(getvariable('conn'), $$COLUMNS a DATE; ROW d'2020-02-29'; ROW d'1969-12-31'; ROW d'0001-01-01'; ROW d'9999-12-31'; ROW d'-0044-03-15'; ROW NULL$$,
+  enable_columns_binding=TRUE)
+----
+2020-02-29
+1969-12-31
+0001-01-01
+9999-12-31
+0045-03-15 (BC)
+NULL
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

@@ -1,0 +1,29 @@
+# name: test/sql/mock/column_invalid_dates.test
+# description: impossible dates and times of the driver are carried over instead of refused
+# group: [mock_column_invalid_dates]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query I
+SELECT a FROM odbc_query(getvariable('conn'), $$COLUMNS a DATE; ROW d'2021-02-29'; ROW d'2020-13-45'$$)
+----
+2021-03-01
+2021-02-14
+
+query I
+SELECT a FROM odbc_query(getvariable('conn'), $$COLUMNS a TIME; ROW t'23:59:60'$$)
+----
+24:00:00
+
+query I
+SELECT a FROM odbc_query(getvariable('conn'), $$COLUMNS a TIMESTAMP; ROW ts'2020-12-31 23:59:60.5'$$)
+----
+2021-01-01 00:00:00.5
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

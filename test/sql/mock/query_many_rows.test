@@ -1,0 +1,52 @@
+# name: test/sql/mock/query_many_rows.test
+# description: results of more than one chunk and of none
+# group: [mock_query_many_rows]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query IIII
+SELECT count(*), sum(a), min(a), max(b) FROM odbc_query(getvariable('conn'), $$COLUMNS a INTEGER, b VARCHAR(10); ROWS 10000 rownum, 'x'; ROW 0, 'y'$$)
+----
+10001	50005000	0	y
+
+# around the size of a chunk
+
+query I
+SELECT count(*) FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER; ROWS 2047 1')
+----
+2047
+
+query I
+SELECT count(*) FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER; ROWS 2048 1')
+----
+2048
+
+query I
+SELECT count(*) FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER; ROWS 2049 1')
+----
+2049
+
+query I
+FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER')
+----
+
+# the statement is freed when the reader stops early
+
+query I
+SELECT a FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER; ROWS 10000 rownum') LIMIT 2
+----
+1
+2
+
+query I
+FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER; ROW 7')
+----
+7
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

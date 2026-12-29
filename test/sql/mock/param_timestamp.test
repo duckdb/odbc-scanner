@@ -1,0 +1,63 @@
+# name: test/sql/mock/param_timestamp.test
+# description: TIMESTAMP parameters of all precisions
+# group: [mock_param_timestamp]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query IIIIII
+SELECT c_type, sql_type, column_size, decimal_digits, indicator, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?, ?, ?, ?',
+  params=row('2020-02-29 12:34:56.123456'::TIMESTAMP, '2020-02-29 12:34:56'::TIMESTAMP, '1969-12-31 23:59:58.5'::TIMESTAMP,
+    '0001-01-01 00:00:00'::TIMESTAMP, '9999-12-31 23:59:59.999999'::TIMESTAMP))
+----
+SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	0	9	16	2020-02-29 12:34:56.123456000
+SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	0	9	16	2020-02-29 12:34:56
+SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	0	9	16	1969-12-31 23:59:58.500000000
+SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	0	9	16	0001-01-01 00:00:00
+SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	0	9	16	9999-12-31 23:59:59.999999000
+
+query III
+SELECT c_type, sql_type, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?', params=row('2020-02-29 12:34:56.123456789'::TIMESTAMP_NS, '1970-01-01 00:00:00'::TIMESTAMP_NS))
+----
+SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	2020-02-29 12:34:56.123456789
+SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	1970-01-01 00:00:00
+
+# before 1970
+
+query III
+SELECT c_type, sql_type, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?', params=row('1969-12-31 23:59:58.500000000'::TIMESTAMP_NS, '1969-12-31 23:59:58.123456789'::TIMESTAMP_NS))
+----
+SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	1969-12-31 23:59:58.500000000
+SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	1969-12-31 23:59:58.123456789
+
+# a time zone is converted to UTC and lost
+
+query III
+SELECT c_type, sql_type, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?', params=row('2020-02-29 12:34:56.123456+02:30'::TIMESTAMPTZ))
+----
+SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	2020-02-29 10:04:56.123456000
+
+# the type that the driver expects is not used
+
+query III
+SELECT c_type, sql_type, value FROM odbc_query(getvariable('conn'), 'BINDINGS ? VARCHAR(10), ? DATE', params=row('2020-02-29 12:34:56'::TIMESTAMP, '2020-02-29 12:34:56'::TIMESTAMP))
+----
+SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	2020-02-29 12:34:56
+SQL_C_TYPE_TIMESTAMP	SQL_TYPE_TIMESTAMP	2020-02-29 12:34:56
+
+statement error
+FROM odbc_query(getvariable('conn'), 'BINDINGS ?', params=row('2020-02-29 12:34:56'::TIMESTAMP_S))
+----
+Binder Error: Cannot extract parameters from STRUCT value: specified type is not supported, ID: 17, index: 0
+
+statement error
+FROM odbc_query(getvariable('conn'), 'BINDINGS ?', params=row('2020-02-29 12:34:56'::TIMESTAMP_MS))
+----
+Binder Error: Cannot extract parameters from STRUCT value: specified type is not supported, ID: 18, index: 0
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

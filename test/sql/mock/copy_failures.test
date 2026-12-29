@@ -1,0 +1,143 @@
+# name: test/sql/mock/copy_failures.test
+# description: a failed copy is rolled back and autocommit restored
+# group: [mock_copy_failures]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE 'INSERT' AS FAIL SQLExecute CALL 2 '23505' 1 'Duplicate key'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT i AS a FROM range(3) r(i)', dest_table='t', batch_size=1)
+----
+Invalid Input Error: 'SQLExecute' failed, query: 'INSERT INTO t (
+"a"
+) VALUES
+(?)', return: -1, diagnostics: '23505(1): Duplicate key'
+
+query II
+SELECT call, CASE call WHEN 'SQLExecute' THEN parameters ELSE detail END FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLExecute', 'SQLEndTran', 'SQLSetConnectAttr')
+----
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 0
+SQLExecute	0
+SQLExecute	1
+SQLEndTran	SQL_ROLLBACK
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 1
+
+# without a transaction nothing is rolled back
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'UNDEFINE')
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE 'INSERT' AS FAIL SQLExecute CALL 2 '23505' 1 'Duplicate key'$$)
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT i AS a FROM range(3) r(i)', dest_table='t', batch_size=1, copy_in_transaction=FALSE)
+----
+Invalid Input Error: 'SQLExecute' failed, query: 'INSERT INTO t (
+"a"
+) VALUES
+(?)', return: -1, diagnostics: '23505(1): Duplicate key'
+
+query II
+SELECT call, CASE call WHEN 'SQLExecute' THEN parameters ELSE detail END FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLExecute', 'SQLEndTran', 'SQLSetConnectAttr')
+----
+SQLExecute	0
+SQLExecute	1
+
+# other calls that fail
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE 'INSERT' AS FAIL SQLPrepare '42S02' 2 'No such table'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t')
+----
+Invalid Input Error: 'SQLPrepare' failed, query: 'INSERT INTO t (
+"a"
+) VALUES
+(?)', return: -1, diagnostics: '42S02(2): No such table'
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE 'INSERT' AS FAIL SQLPrepare CALL 2 '42000' 3 'Not again'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT i AS a FROM range(3) r(i)', dest_table='t', batch_size=2)
+----
+Invalid Input Error: 'SQLPrepare' failed, query: 'INSERT INTO t (
+"a"
+) VALUES
+(?)', return: -1, diagnostics: '42000(3): Not again'
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE 'INSERT' AS FAIL SQLNumParams 'HY000' 4 'Cannot count'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t')
+----
+Invalid Input Error: 'SQLNumParams' failed, query: 'INSERT INTO t (
+"a"
+) VALUES
+(?)', return: -1, diagnostics: 'HY000(4): Cannot count'
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE 'INSERT' AS FAIL SQLBindParameter 'HY000' 5 'Cannot bind'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t')
+----
+Invalid Input Error: 'SQLBindParameter' failed, type: 4, value: 1, index: 1, query: 'INSERT INTO t (
+"a"
+) VALUES
+(?)', return: -1, diagnostics: 'HY000(5): Cannot bind'
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE 'INSERT' AS FAIL SQLFreeStmt(SQL_RESET_PARAMS) 'HY000' 6 'Cannot reset'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t')
+----
+Invalid Input Error: 'SQLFreeStmt' SQL_RESET_PARAMS failed, diagnostics: 'HY000(6): Cannot reset'
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE 'INSERT' AS FAIL SQLFreeStmt(SQL_CLOSE) 'HY000' 7 'Cannot close'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t')
+----
+Invalid Input Error: 'SQLFreeStmt' with SQL_CLOSE failed, query: 'INSERT INTO t (
+"a"
+) VALUES
+(?)', return: -1, diagnostics: 'HY000(7): Cannot close'
+
+# SQL_NO_DATA is no failure
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE 'INSERT' AS NO DATA$$)
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t')
+----
+true	1
+
+# the statement cannot be allocated
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE CONNECTION AS FAIL SQLAllocHandle(SQL_HANDLE_STMT) CALL 1 'HY014' 9 'Too many statements'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t')
+----
+Invalid Input Error: 'SQLAllocHandle' failed for STMT handle, return: -1
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

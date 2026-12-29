@@ -1,0 +1,52 @@
+# name: test/sql/mock/long_text_errors.test
+# description: failures while long text is read
+# group: [mock_long_text_errors]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a VARCHAR(9); ROW 'x'; FAIL SQLGetData 'HY000' 9 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' for VARCHAR failed, column index: 1, query: 'COLUMNS a VARCHAR(9); ROW 'x'; FAIL SQLGetData 'HY000' 9 'Read error'', return: -1, diagnostics: 'HY000(9): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a WLONGVARCHAR; ROW repeat('x', 5000); FAIL SQLGetData CALL 2 'HY000' 9 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' tail for VARCHAR failed, column index: 1, query: 'COLUMNS a WLONGVARCHAR; ROW repeat('x', 5000); FAIL SQLGetData CALL 2 'HY000' 9 'Read error'', return: -1, diagnostics: 'HY000(9): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a WLONGVARCHAR; PARTS UNKNOWN; ROW repeat('x', 5000); FAIL SQLGetData CALL 2 'HY000' 9 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' multi for VARCHAR failed, read number: 1 column index: 1, query: 'COLUMNS a WLONGVARCHAR; PARTS UNKNOWN; ROW repeat('x', 5000); FAIL SQLGetData CALL 2 'HY000' 9 'Read error'', return: -1, prev written: 4095, diagnostics: 'HY000(9): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a WLONGVARCHAR; PARTS UNKNOWN; ROW repeat('x', 50000); FAIL SQLGetData CALL 3 'HY000' 9 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' multi for VARCHAR failed, read number: 2 column index: 1, query: 'COLUMNS a WLONGVARCHAR; PARTS UNKNOWN; ROW repeat('x', 50000); FAIL SQLGetData CALL 3 'HY000' 9 'Read error'', return: -1, prev written: 8191, diagnostics: 'HY000(9): Read error'
+
+# the tail does not have the length that the first read announced
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a WLONGVARCHAR; ROW repeat('x', 5000); LENGTH 12000 CALL 1$$)
+----
+Invalid Input Error: 'SQLGetData' for VARCHAR failed due to inconsistent tail length reported by the driver, column index: 1, query: 'COLUMNS a WLONGVARCHAR; ROW repeat('x', 5000); LENGTH 12000 CALL 1', return: 0, head length: 1905, actual: 905
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a WLONGVARCHAR; ROW repeat('x', 5000); LENGTH 10 CALL 2$$)
+----
+Invalid Input Error: 'SQLGetData' for VARCHAR failed due to inconsistent tail length reported by the driver, column index: 1, query: 'COLUMNS a WLONGVARCHAR; ROW repeat('x', 5000); LENGTH 10 CALL 2', return: 0, head length: 905, actual: 5
+
+# in the second column of the third row
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a INTEGER, b VARCHAR(9); ROWS 5 rownum, 'x'; FAIL SQLGetData COLUMN 2 ROW 3 'HY000' 9 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' for VARCHAR failed, column index: 2, query: 'COLUMNS a INTEGER, b VARCHAR(9); ROWS 5 rownum, 'x'; FAIL SQLGetData COLUMN 2 ROW 3 'HY000' 9 'Read error'', return: -1, diagnostics: 'HY000(9): Read error'
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

@@ -1,0 +1,97 @@
+# name: test/sql/mock/connect_dbms.test
+# description: the DBMS is recognized by the names that the driver reports
+# group: [mock_connect_dbms]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+# decimal columns are bound to SQL_C_CHAR for the recognized one, exact and case-sensitive
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=PostgreSQL')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'COLUMNS a DECIMAL(5,1); ROW 1')
+
+query I
+SELECT detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLGetData'
+----
+1: SQL_C_CHAR
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=postgresql')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'COLUMNS a DECIMAL(5,1); ROW 1')
+
+query I
+SELECT detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLGetData'
+----
+1: SQL_C_NUMERIC
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=PostgreSQL 17')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'COLUMNS a DECIMAL(5,1); ROW 1')
+
+query I
+SELECT detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLGetData'
+----
+1: SQL_C_NUMERIC
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+# DB2 is a prefix
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=DB2 for i')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'COLUMNS a DECIMAL(5,1); ROW 1')
+
+query I
+SELECT detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLGetData'
+----
+1: SQL_C_CHAR
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+# Flight SQL is recognized by the name of the driver, unless the DBMS is known
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=anything;DRIVER_NAME=Arrow Flight ODBC Driver')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'COLUMNS a DECIMAL(5,1); ROW 1')
+
+query I
+SELECT detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLGetData'
+----
+1: SQL_C_CHAR
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=Snowflake;DRIVER_NAME=Arrow Flight ODBC Driver')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'COLUMNS a DECIMAL(5,1); ROW 1')
+
+query I
+SELECT detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLGetData'
+----
+1: SQL_C_NUMERIC
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

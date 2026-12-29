@@ -1,0 +1,72 @@
+# name: test/sql/mock/option_integral_params_as_decimals.test
+# description: integral_params_as_decimals overrides the default of the DBMS
+# group: [mock_option_integral_params_as_decimals]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query IIIII
+SELECT c_type, sql_type, column_size, decimal_digits, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?, ?, ?, ?, ?, ?, ?',
+  params=row(1::TINYINT, 255::UTINYINT, 3::SMALLINT, 65535::USMALLINT, 5::INTEGER, 4294967295::UINTEGER, 9223372036854775807::BIGINT, 18446744073709551615::UBIGINT),
+  integral_params_as_decimals=TRUE)
+----
+SQL_C_NUMERIC	SQL_NUMERIC	4	0	1
+SQL_C_NUMERIC	SQL_NUMERIC	4	0	255
+SQL_C_NUMERIC	SQL_NUMERIC	9	0	3
+SQL_C_NUMERIC	SQL_NUMERIC	9	0	65535
+SQL_C_NUMERIC	SQL_NUMERIC	18	0	5
+SQL_C_NUMERIC	SQL_NUMERIC	18	0	4294967295
+SQL_C_NUMERIC	SQL_NUMERIC	38	0	9223372036854775807
+SQL_C_NUMERIC	SQL_NUMERIC	38	0	18446744073709551615
+
+# negative numbers become large positive ones
+
+query III
+SELECT c_type, column_size, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?, ?, ?', params=row(-1::TINYINT, -2::SMALLINT, -3::INTEGER, -4::BIGINT), integral_params_as_decimals=TRUE)
+----
+SQL_C_NUMERIC	4	18446744073709551615
+SQL_C_NUMERIC	9	18446744073709551614
+SQL_C_NUMERIC	18	18446744073709551613
+SQL_C_NUMERIC	38	18446744073709551612
+
+# a type that the driver expects is used, even one for text
+
+query III
+SELECT c_type, sql_type, value FROM odbc_query(getvariable('conn'), 'BINDINGS ? VARCHAR(10), ? INTEGER', params=row(1, 2), integral_params_as_decimals=TRUE)
+----
+SQL_C_NUMERIC	SQL_VARCHAR	1
+SQL_C_NUMERIC	SQL_INTEGER	2
+
+# no effect together with decimal_params_as_chars, or on other types
+
+query III
+SELECT c_type, sql_type, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?', params=row(1, true), integral_params_as_decimals=TRUE, decimal_params_as_chars=TRUE)
+----
+SQL_C_SLONG	SQL_INTEGER	1
+SQL_C_BIT	SQL_BIT	1
+
+query III
+SELECT c_type, sql_type, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?, ?', params=row(true, 1.5::DOUBLE, 'a'), integral_params_as_decimals=TRUE)
+----
+SQL_C_BIT	SQL_BIT	1
+SQL_C_DOUBLE	SQL_DOUBLE	1.5
+SQL_C_WCHAR	SQL_WVARCHAR	a
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=Oracle')
+
+query III
+SELECT c_type, sql_type, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?', params=row(-1, 2::BIGINT), integral_params_as_decimals=FALSE)
+----
+SQL_C_SLONG	SQL_INTEGER	-1
+SQL_C_SBIGINT	SQL_BIGINT	2
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

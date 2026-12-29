@@ -1,0 +1,70 @@
+# name: test/sql/mock/option_decimal_columns_as_chars.test
+# description: decimal_columns_as_chars overrides the default of the DBMS
+# group: [mock_option_decimal_columns_as_chars]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query I
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(10,3); ROW 12.345$$, decimal_columns_as_chars=TRUE)
+----
+12.345
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLGetData', 'SQLSetDescField', 'SQLBindCol')
+----
+SQLGetData	1: SQL_C_CHAR
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=PostgreSQL')
+
+query I
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(10,3); ROW 12.345$$, decimal_columns_as_chars=FALSE)
+----
+12.345
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLGetData', 'SQLSetDescField', 'SQLBindCol')
+----
+SQLGetData	1: SQL_C_NUMERIC
+
+# NULL leaves the default
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+query I
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(10,3); ROW 12.345$$, decimal_columns_as_chars=NULL)
+----
+12.345
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLGetData', 'SQLSetDescField', 'SQLBindCol')
+----
+SQLGetData	1: SQL_C_CHAR
+
+# with bound columns decimals are still read as text
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+query II
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(10,3), b INTEGER; ROW 12.345, 1$$, enable_columns_binding=TRUE)
+----
+12.345	1
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLGetData', 'SQLSetDescField', 'SQLBindCol')
+----
+SQLBindCol	2: SQL_C_SLONG
+SQLGetData	1: SQL_C_CHAR
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

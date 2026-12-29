@@ -1,0 +1,40 @@
+# name: test/sql/mock/param_time.test
+# description: TIME parameters
+# group: [mock_param_time]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+# the fraction is lost
+
+query IIIIII
+SELECT c_type, sql_type, column_size, decimal_digits, indicator, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?, ?', params=row('12:34:56.789'::TIME, '00:00:00'::TIME, '23:59:59.999999'::TIME))
+----
+SQL_C_TYPE_TIME	SQL_TYPE_TIME	0	0	6	12:34:56
+SQL_C_TYPE_TIME	SQL_TYPE_TIME	0	0	6	00:00:00
+SQL_C_TYPE_TIME	SQL_TYPE_TIME	0	0	6	23:59:59
+
+# SQL_SS_TIME2 keeps it
+
+query IIIIII
+SELECT c_type, sql_type, column_size, decimal_digits, indicator, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?, ?', params=row('12:34:56.789'::TIME, '00:00:00'::TIME, '23:59:59.999999'::TIME),
+  time_params_as_ss_time2=TRUE)
+----
+SQL_C_BINARY	SQL_SS_TIME2	0	6	12	12:34:56.789000000
+SQL_C_BINARY	SQL_SS_TIME2	0	6	12	00:00:00
+SQL_C_BINARY	SQL_SS_TIME2	0	6	12	23:59:59.999999000
+
+# the type that the driver expects is not used
+
+query III
+SELECT c_type, sql_type, value FROM odbc_query(getvariable('conn'), 'BINDINGS ? VARCHAR(10), ? TIMESTAMP', params=row('12:34:56'::TIME, '12:34:56'::TIME))
+----
+SQL_C_TYPE_TIME	SQL_TYPE_TIME	12:34:56
+SQL_C_TYPE_TIME	SQL_TYPE_TIME	12:34:56
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

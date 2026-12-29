@@ -1,0 +1,95 @@
+# name: test/sql/mock/query_bind_column_failures.test
+# description: failures of SQLBindCol and of the descriptor calls for every type
+# group: [mock_query_bind_column_failures]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a BIT; FAIL SQLBindCol 'HY000' 1 'Cannot bind'$$, enable_columns_binding=TRUE)
+----
+Invalid Input Error: 'SQLBindCol' failed, C type: -7, column index: 1, column type: code: -7, concise type: -7, type name: 'BIT', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a BIT; FAIL SQLBindCol 'HY000' 1 'Cannot bind'', return: -1, diagnostics: 'HY000(1): Cannot bind'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a VARCHAR(5), b TINYINT; FAIL SQLBindCol 'HY000' 1 'Cannot bind'$$, enable_columns_binding=TRUE)
+----
+Invalid Input Error: 'SQLBindCol' failed, C type: -6, column index: 2, column type: code: -6, concise type: -6, type name: 'TINYINT', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a VARCHAR(5), b TINYINT; FAIL SQLBindCol 'HY000' 1 'Cannot bind'', return: -1, diagnostics: 'HY000(1): Cannot bind'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a REAL; FAIL SQLBindCol 'HY000' 1 'Cannot bind'$$, enable_columns_binding=TRUE)
+----
+Invalid Input Error: 'SQLBindCol' failed, C type: 7, column index: 1, column type: code: 7, concise type: 7, type name: 'REAL', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a REAL; FAIL SQLBindCol 'HY000' 1 'Cannot bind'', return: -1, diagnostics: 'HY000(1): Cannot bind'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(5,1); FAIL SQLBindCol 'HY000' 1 'Cannot bind'$$, enable_columns_binding=TRUE)
+----
+Invalid Input Error: 'SQLBindCol' failed, C type: 2, column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 5, scale: 1, source precision: 5,  query: 'COLUMNS a DECIMAL(5,1); FAIL SQLBindCol 'HY000' 1 'Cannot bind'', return: -1, diagnostics: 'HY000(1): Cannot bind'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a GUID; FAIL SQLBindCol 'HY000' 1 'Cannot bind'$$, enable_columns_binding=TRUE)
+----
+Invalid Input Error: 'SQLBindCol' failed, C type: -11, column index: 1, column type: code: -11, concise type: -11, type name: 'GUID', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a GUID; FAIL SQLBindCol 'HY000' 1 'Cannot bind'', return: -1, diagnostics: 'HY000(1): Cannot bind'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DATE; FAIL SQLBindCol 'HY000' 1 'Cannot bind'$$, enable_columns_binding=TRUE)
+----
+Invalid Input Error: 'SQLBindCol' failed, C type: 91, column index: 1, column type: code: 9, concise type: 91, type name: 'DATE', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a DATE; FAIL SQLBindCol 'HY000' 1 'Cannot bind'', return: -1, diagnostics: 'HY000(1): Cannot bind'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a TIME; FAIL SQLBindCol 'HY000' 1 'Cannot bind'$$, enable_columns_binding=TRUE)
+----
+Invalid Input Error: 'SQLBindCol' failed, C type: 92, column index: 1, column type: code: 9, concise type: 92, type name: 'TIME', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a TIME; FAIL SQLBindCol 'HY000' 1 'Cannot bind'', return: -1, diagnostics: 'HY000(1): Cannot bind'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a SS_TIME2; FAIL SQLBindCol 'HY000' 1 'Cannot bind'$$, enable_columns_binding=TRUE)
+----
+Invalid Input Error: 'SQLBindCol' failed, C type: -154, column index: 1, column type: code: -154, concise type: -154, type name: 'SS_TIME2', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a SS_TIME2; FAIL SQLBindCol 'HY000' 1 'Cannot bind'', return: -1, diagnostics: 'HY000(1): Cannot bind'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a TIMESTAMP; FAIL SQLBindCol 'HY000' 1 'Cannot bind'$$, enable_columns_binding=TRUE)
+----
+Invalid Input Error: 'SQLBindCol' failed, C type: 93, column index: 1, column type: code: 9, concise type: 93, type name: 'TIMESTAMP', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a TIMESTAMP; FAIL SQLBindCol 'HY000' 1 'Cannot bind'', return: -1, diagnostics: 'HY000(1): Cannot bind'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a SS_TIMESTAMPOFFSET; FAIL SQLBindCol 'HY000' 1 'Cannot bind'$$, enable_columns_binding=TRUE)
+----
+Invalid Input Error: 'SQLBindCol' failed, C type: -2, column index: 1, column type: code: -155, concise type: -155, type name: 'SS_TIMESTAMPOFFSET', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a SS_TIMESTAMPOFFSET; FAIL SQLBindCol 'HY000' 1 'Cannot bind'', return: -1, diagnostics: 'HY000(1): Cannot bind'
+
+# the message of the driver is lost for descriptor fields
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(5,1); FAIL SQLSetDescField(SQL_DESC_TYPE) 'HY000' 1 'Cannot set'$$, decimal_columns_precision_through_ard=TRUE)
+----
+Invalid Input Error: 'SQLSetDescField' for SQL_DESC_TYPE failed, C type: 2, column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 5, scale: 1, source precision: 5,  query: 'COLUMNS a DECIMAL(5,1); FAIL SQLSetDescField(SQL_DESC_TYPE) 'HY000' 1 'Cannot set'', return: -1, diagnostics: '01000(0): N/A'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(5,1); FAIL SQLSetDescField(SQL_DESC_PRECISION) 'HY000' 1 'Cannot set'$$, decimal_columns_precision_through_ard=TRUE)
+----
+Invalid Input Error: 'SQLSetDescField' for SQL_DESC_PRECISION failed, C type: 2, column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 5, scale: 1, source precision: 5,  query: 'COLUMNS a DECIMAL(5,1); FAIL SQLSetDescField(SQL_DESC_PRECISION) 'HY000' 1 'Cannot set'', return: -1, diagnostics: '01000(0): N/A'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(5,1); FAIL SQLSetDescField(SQL_DESC_SCALE) 'HY000' 1 'Cannot set'$$, decimal_columns_precision_through_ard=TRUE)
+----
+Invalid Input Error: 'SQLSetDescField' for SQL_DESC_SCALE failed, C type: 2, column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 5, scale: 1, source precision: 5,  query: 'COLUMNS a DECIMAL(5,1); FAIL SQLSetDescField(SQL_DESC_SCALE) 'HY000' 1 'Cannot set'', return: -1, diagnostics: '01000(0): N/A'
+
+# without descriptors
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE CONNECTION AS FAIL SQLGetStmtAttr(SQL_ATTR_APP_ROW_DESC) 'HYC00' 1 'No descriptors'$$)
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(5,1)$$, decimal_columns_precision_through_ard=TRUE)
+----
+Invalid Input Error: 'SQLSetDescField' for SQL_DESC_TYPE failed, C type: 2, column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 5, scale: 1, source precision: 5,  query: 'COLUMNS a DECIMAL(5,1)', return: -2, diagnostics: '01000(0): N/A'
+
+query I
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(5,1); ROW 1$$)
+----
+1.0
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

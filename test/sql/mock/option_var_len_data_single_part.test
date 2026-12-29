@@ -1,0 +1,23 @@
+# name: test/sql/mock/option_var_len_data_single_part.test
+# description: var_len_data_single_part overrides the default of the DBMS
+# group: [mock_option_var_len_data_single_part]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=ClickHouse')
+
+query I
+SELECT length(a) FROM odbc_query(getvariable('conn'), $$COLUMNS a WLONGVARCHAR; ROW repeat('x', 5000)$$, var_len_data_single_part=FALSE)
+----
+5000
+
+statement error
+SELECT length(a) FROM odbc_query(getvariable('conn'), $$COLUMNS a WLONGVARCHAR; ROW repeat('x', 5000)$$)
+----
+Invalid Input Error: 'SQLGetData' single part for VARCHAR failed due to inconsistent part length reported by the driver, column index: 1, query: 'COLUMNS a WLONGVARCHAR; ROW repeat('x', 5000)', return: 0, first read length: 10000, actual: 1810
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

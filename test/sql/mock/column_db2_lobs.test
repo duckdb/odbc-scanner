@@ -1,0 +1,54 @@
+# name: test/sql/mock/column_db2_lobs.test
+# description: the LOB types of DB2, recognized by code and type name
+# group: [mock_column_db2_lobs]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=DB2/LINUXX8664')
+
+query III
+SELECT * FROM odbc_query(getvariable('conn'), $$COLUMNS a DB2_BLOB NAMED 'BLOB', b DB2_CLOB NAMED 'CLOB', c DB2_DBCLOB NAMED 'DBCLOB'; ROW x'0001', 'text', 'wide'; ROW NULL, NULL, NULL$$)
+----
+\x00\x01	text	wide
+NULL	NULL	NULL
+
+query III
+SELECT typeof(a), typeof(b), typeof(c) FROM odbc_query(getvariable('conn'), $$COLUMNS a -98 NAMED 'BLOB', b -99 NAMED 'CLOB', c -350 NAMED 'DBCLOB'; ROW x'0001', 'text', 'wide'$$)
+----
+BLOB	VARCHAR	VARCHAR
+
+# any other type name leaves the code unknown
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a -98 NAMED 'CLOB'$$)
+----
+Binder Error: Unsupported ODBC column type: code: -98, concise type: -98, type name: 'CLOB', unsigned: 0, precision: 0, scale: 0, source precision: 0, query: 'COLUMNS a -98 NAMED 'CLOB'', column name: 'a'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a -99 NAMED 'BLOB'$$)
+----
+Binder Error: Unsupported ODBC column type: code: -99, concise type: -99, type name: 'BLOB', unsigned: 0, precision: 0, scale: 0, source precision: 0, query: 'COLUMNS a -99 NAMED 'BLOB'', column name: 'a'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a -350 NAMED 'CLOB'$$)
+----
+Binder Error: Unsupported ODBC column type: code: -350, concise type: -350, type name: 'CLOB', unsigned: 0, precision: 0, scale: 0, source precision: 0, query: 'COLUMNS a -350 NAMED 'CLOB'', column name: 'a'
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+# the mapping does not depend on the DBMS
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query I
+SELECT typeof(a) FROM odbc_query(getvariable('conn'), $$COLUMNS a -98 NAMED 'BLOB'; ROW x'0001'$$)
+----
+BLOB
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
