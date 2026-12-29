@@ -73,14 +73,15 @@ impl ConnectionHandle {
         ))
     }
 
-    /// Passes a token for Microsoft Entra ID to the driver of SQL Server.
-    fn set_access_token(&self, token: &str, masked_url: &str) -> Result<()> {
+    /// Passes a token for Microsoft Entra ID to the driver of SQL Server. Returns the buffer that holds it: driver
+    /// managers keep the address and hand it to the driver when connecting.
+    fn set_access_token(&self, token: &str, masked_url: &str) -> Result<Vec<u8>> {
         // The driver expects its ACCESSTOKEN struct: the size in bytes, followed by the token in UTF-16LE.
         let token = WideText::new(token);
         let mut buffer = (token.byte_len() as u32).to_ne_bytes().to_vec();
         buffer.extend(token.as_units().iter().flat_map(|unit| unit.to_ne_bytes()));
 
-        // SAFETY: the driver copies the token during the call.
+        // SAFETY: the buffer is not changed, and the caller keeps it until the connection is open.
         let ret = unsafe {
             self.manager().SQLSetConnectAttrW(
                 self.raw,
@@ -95,7 +96,7 @@ impl ConnectionHandle {
             );
             return Err(self.error(what, ret));
         }
-        Ok(())
+        Ok(buffer)
     }
 
     fn set_attribute(&self, attribute: ConnectionAttribute, masked_url: &str) -> Result<()> {
@@ -177,13 +178,14 @@ impl Connection {
         let handle = ConnectionHandle::new(Environment::new()?)?;
         let masked_url = mask_credentials(url);
 
-        if !access_token.is_empty() {
-            handle.set_access_token(access_token, &masked_url)?;
-        }
+        let token_buffer = (!access_token.is_empty())
+            .then(|| handle.set_access_token(access_token, &masked_url))
+            .transpose()?;
         for attribute in attributes {
             handle.set_attribute(*attribute, &masked_url)?;
         }
         handle.connect(url, &masked_url)?;
+        drop(token_buffer);
 
         let dbms_name = handle.info(SQL_DBMS_NAME, "SQL_DBMS_NAME", &masked_url)?;
         let driver_name = handle.info(SQL_DRIVER_NAME, "SQL_DRIVER_NAME", &masked_url)?;

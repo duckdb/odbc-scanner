@@ -133,7 +133,7 @@ fn connection_attributes(
         return Ok(None);
     }
 
-    let entries = vector.get_value_slow(0)?;
+    let map = vector.get_value_slow(0)?;
     let (key_type, value_type) = entry_types(vector)?;
     if key_type != LogicalTypeID::Integer {
         return Err(Error::invalid_input(
@@ -151,7 +151,10 @@ fn connection_attributes(
             "'odbc_connect' error: specified connection attribute map entries must not be NULL",
         )
     };
-    let attributes = entries.children()?;
+    if map.is_null()? {
+        return Err(null_entry());
+    }
+    let attributes = map.children()?;
     let attributes = attributes.as_chunks::<2>().0.iter().map(|[key, value]| {
         let value = if value_type == LogicalTypeID::Integer {
             value.get::<i32>()?.map(i64::from)
