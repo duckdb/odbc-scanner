@@ -1,21 +1,6 @@
 //! Names of ODBC constants, for the command language and for what the driver reports back.
 
-use odbc_defs::*;
-
-/// Type codes of particular drivers.
-pub const SQL_SS_TIME2: SQLSMALLINT = -154;
-pub const SQL_SS_TIMESTAMPOFFSET: SQLSMALLINT = -155;
-pub const SQL_SF_TIMESTAMP_LTZ: SQLSMALLINT = 2000;
-pub const SQL_SF_TIMESTAMP_TZ: SQLSMALLINT = 2001;
-pub const SQL_SF_TIMESTAMP_NTZ: SQLSMALLINT = 2002;
-pub const SQL_DB2_BLOB: SQLSMALLINT = -98;
-pub const SQL_DB2_CLOB: SQLSMALLINT = -99;
-pub const SQL_DB2_DBCLOB: SQLSMALLINT = -350;
-
-/// SQL Server's attribute that takes an access token before connecting.
-pub const SQL_COPT_SS_ACCESS_TOKEN: SQLINTEGER = 1256;
-/// SQL Server's attribute for its own isolation levels.
-pub const SQL_COPT_SS_TXN_ISOLATION: SQLINTEGER = 1227;
+use odbc_defs::{vendor::*, *};
 
 type Names<T> = &'static [(&'static str, T)];
 

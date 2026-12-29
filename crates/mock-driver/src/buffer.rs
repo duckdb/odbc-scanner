@@ -51,17 +51,17 @@ pub unsafe fn write_value(
     target: SQLPOINTER,
     buffer_length: SQLLEN,
 ) -> Result<Written, Diagnostic> {
-    let invalid_length = || Diagnostic::new("HY090", "[Mock] Invalid string or buffer length");
     if target.is_null() {
-        return Err(Diagnostic::new("HY009", "[Mock] Invalid use of null pointer"));
+        return Err(Diagnostic::null_pointer());
     }
-    let capacity = usize::try_from(buffer_length).map_err(|_| invalid_length())?;
+
+    let capacity = usize::try_from(buffer_length).map_err(|_| Diagnostic::invalid_length())?;
     let rest = encoded.bytes.get(offset..).unwrap_or_default();
     let room = match encoded.layout {
-        Layout::Fixed if capacity != 0 && capacity < rest.len() => return Err(invalid_length()),
+        Layout::Fixed if capacity != 0 && capacity < rest.len() => return Err(Diagnostic::invalid_length()),
         Layout::Fixed => rest.len(),
         Layout::Bytes => capacity,
-        Layout::Characters(unit) if !capacity.is_multiple_of(unit) => return Err(invalid_length()),
+        Layout::Characters(unit) if !capacity.is_multiple_of(unit) => return Err(Diagnostic::invalid_length()),
         Layout::Characters(unit) => match capacity.checked_sub(unit) {
             Some(room) => room,
             None => {
@@ -96,11 +96,8 @@ pub unsafe fn write_text(text: &str, target: SQLPOINTER, size: SQLSMALLINT) -> R
     if target.is_null() {
         return Ok((length, false));
     }
-    let encoded = Encoded {
-        bytes,
-        layout: Layout::Characters(2),
-        warning: None,
-    };
+
+    let encoded = Encoded::new(bytes, Layout::Characters(2));
     // SAFETY: the caller guarantees the target.
     let written = unsafe { write_value(&encoded, 0, target, size.into()) }?;
     Ok((length, written.truncated))
@@ -113,15 +110,16 @@ pub unsafe fn write_text(text: &str, target: SQLPOINTER, size: SQLSMALLINT) -> R
 /// `text` must be null or valid for reads of `length` characters, or up to a terminator for `SQL_NTS`.
 pub unsafe fn read_text(text: *const SQLWCHAR, length: SQLINTEGER) -> Result<String, Diagnostic> {
     if text.is_null() {
-        return Err(Diagnostic::new("HY009", "[Mock] Invalid use of null pointer"));
+        return Err(Diagnostic::null_pointer());
     }
+
     let count = if length == SQL_NTS {
         // SAFETY: the caller guarantees a terminator.
         (0..)
             .take_while(|index| unsafe { text.add(*index).read() } != 0)
             .count()
     } else {
-        usize::try_from(length).map_err(|_| Diagnostic::new("HY090", "[Mock] Invalid string or buffer length"))?
+        usize::try_from(length).map_err(|_| Diagnostic::invalid_length())?
     };
     // SAFETY: the caller guarantees `count` readable characters.
     let units = unsafe { std::slice::from_raw_parts(text, count) };
@@ -161,11 +159,7 @@ mod tests {
 
     fn write(text: &str, unit: usize, offset: usize, length: usize) -> (Vec<u8>, Written) {
         let mut buffer = vec![0xEE; 8];
-        let encoded = Encoded {
-            bytes: text.as_bytes().to_vec(),
-            layout: Layout::Characters(unit),
-            warning: None,
-        };
+        let encoded = Encoded::new(text.as_bytes().to_vec(), Layout::Characters(unit));
         let length = SQLLEN::try_from(length).unwrap();
         // SAFETY: the buffer has at least `length` bytes.
         let written = unsafe { write_value(&encoded, offset, buffer.as_mut_ptr().cast(), length) }.unwrap();
@@ -220,11 +214,7 @@ mod tests {
 
     #[test]
     fn fixed_values_need_their_size() {
-        let encoded = Encoded {
-            bytes: vec![1, 2, 3, 4],
-            layout: Layout::Fixed,
-            warning: None,
-        };
+        let encoded = Encoded::new(vec![1, 2, 3, 4], Layout::Fixed);
         let mut buffer = [0_u8; 4];
         // SAFETY: the buffer has the size of the value.
         let result = unsafe { write_value(&encoded, 0, buffer.as_mut_ptr().cast(), 2) };

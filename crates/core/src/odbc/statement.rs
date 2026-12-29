@@ -1,19 +1,19 @@
 use std::{
     ptr::null_mut,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
 
 use duckdb_neo::{Error, Result};
-use odbc_defs::*;
-
-use super::{
-    Diagnostics, DriverManager,
+use odbc_defs::{
     vendor::{SQL_SS_TIME2_STRUCT, SQL_SS_TIMESTAMPOFFSET_STRUCT},
-    wide::{WideText, narrow},
+    *,
 };
+
+use super::{Diagnostics, DriverManager, WideText};
+use crate::sync::lock;
 
 /// A C type the driver can fetch into.
 ///
@@ -49,7 +49,7 @@ fetch_targets!(
 );
 
 /// Calls return this: the raw return code tells how a call failed.
-type CallResult<T> = std::result::Result<T, SQLRETURN>;
+pub type CallResult<T> = std::result::Result<T, SQLRETURN>;
 
 const ATTRIBUTE_CAPACITY: usize = 1024;
 
@@ -71,12 +71,12 @@ unsafe impl Sync for StatementHandle {}
 
 impl StatementHandle {
     fn raw(&self) -> SQLHSTMT {
-        *self.handle.lock().unwrap_or_else(PoisonError::into_inner)
+        *lock(&self.handle)
     }
 
     /// Asks the driver to stop the running call. Returns whether the driver accepted.
     pub(crate) fn cancel(&self) -> bool {
-        let handle = self.handle.lock().unwrap_or_else(PoisonError::into_inner);
+        let handle = lock(&self.handle);
         if handle.is_null() {
             return false;
         }
@@ -90,7 +90,7 @@ impl StatementHandle {
 
     /// To be called only while nothing else uses the connection.
     pub(crate) fn free(&self) {
-        let mut handle = self.handle.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut handle = lock(&self.handle);
         if handle.is_null() {
             return;
         }
@@ -168,7 +168,7 @@ impl Statement {
 
     /// An error for a call on this statement that returned `ret`.
     pub fn error(&self, what: impl std::fmt::Display, ret: SQLRETURN) -> Error {
-        Error::invalid_input(format!("{what}, return: {ret}, diagnostics: '{}'", self.diagnostics()))
+        self.diagnostics().into_error(what, ret)
     }
 
     // SAFETY of the calls below: a freed statement passes null, which the driver manager rejects with
@@ -295,7 +295,7 @@ impl Statement {
         };
         check(ret)?;
         let length = usize::try_from(byte_len).unwrap_or(0) / size_of::<SQLWCHAR>();
-        Ok(narrow(&text[..length.min(ATTRIBUTE_CAPACITY - 1)]))
+        Ok(String::from_utf16_lossy(&text[..length.min(ATTRIBUTE_CAPACITY - 1)]))
     }
 
     /// Reads the next part of a column of the current row into `buffer`. Values that fit come in one part.

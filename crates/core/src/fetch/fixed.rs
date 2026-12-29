@@ -4,7 +4,7 @@ use duckdb_neo::{
 };
 use odbc_defs::*;
 
-use super::{ColumnFetcher, Place, Source};
+use super::{ColumnFetcher, Place, Source, write_values};
 use crate::odbc::{ColumnBinding, FetchTarget};
 
 /// Fetches values that have a C type of fixed size.
@@ -108,6 +108,7 @@ where
         if !source.quirks.enable_columns_binding {
             return Ok(());
         }
+
         let binding = self.bound.binding(self.bound_c_type);
         let Place { index, odbc_type } = &self.place;
         // SAFETY: the box keeps the value and the indicator in place for as long as the caller keeps the fetcher.
@@ -136,12 +137,6 @@ where
     }
 
     fn write(&mut self, vector: Vector<'_, Unknown>) -> Result<()> {
-        let mut vector = vector.cast::<T>()?;
-        vector.set_size(self.rows.len())?;
-        let mut writer = vector.writer()?;
-        for (row, value) in self.rows.drain(..).enumerate() {
-            writer.set_option(row, value.as_ref())?;
-        }
-        Ok(())
+        write_values(vector, self.rows.drain(..))
     }
 }

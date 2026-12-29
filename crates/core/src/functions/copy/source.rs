@@ -113,6 +113,7 @@ impl SourceReader {
         if self.result.is_none() {
             self.execute()?;
         }
+
         let mut chunk = self.fetch()?;
         if chunk.is_none() && self.limit > 0 && self.chunk_rows as u64 * self.chunks >= self.limit {
             // The query returned as many rows as it may, so there can be more.

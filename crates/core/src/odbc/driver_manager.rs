@@ -148,6 +148,7 @@ fn load() -> std::result::Result<DriverManager, String> {
             Err(error) => last_error = error,
         }
     }
+
     let attempted: Vec<String> = LIBRARY_NAMES.iter().map(|name| format!("'{name}'")).collect();
     Err(format!(
         "ODBC driver manager library cannot be loaded, {INSTALL_HINT}, attempted: {}, last error: {last_error}",

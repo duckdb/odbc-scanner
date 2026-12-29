@@ -1,7 +1,7 @@
 //! Hand-written ODBC definitions: the subset of `sqltypes.h`, `sql.h`, `sqlext.h` and `sqlucode.h` that ODBC
 //! applications and drivers use. Values follow unixODBC 2.3 and the Microsoft headers for ODBC 3.8.
 //!
-//! Each header is a module, re-exported at the crate root.
+//! Each header is a module, re-exported at the crate root. [`vendor`] has what drivers add, and is not re-exported.
 //!
 //! # Conventions
 //!
@@ -45,6 +45,7 @@ pub mod sql;
 pub mod sqlext;
 pub mod sqltypes;
 pub mod sqlucode;
+pub mod vendor;
 
 pub use sql::*;
 pub use sqlext::*;

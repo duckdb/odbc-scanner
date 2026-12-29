@@ -7,7 +7,7 @@ pub mod list_drivers;
 pub mod query;
 pub mod session;
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use duckdb_neo::{
     Error, Result,
@@ -17,7 +17,7 @@ use duckdb_neo::{
     vector::{NativeElement, ReadableNativeElement, Unknown},
 };
 
-use crate::arguments::type_id;
+use crate::{arguments::type_id, sync::lock};
 
 /// The category of the functions in `duckdb_functions()`.
 const CATEGORY: &str = "odbc";
@@ -29,49 +29,59 @@ fn with_side_effects<T: ScalarCallbacks>(builder: ScalarFunctionBuilder<T>) -> S
         .set_property(FunctionProperty::HasSpecialNullHandling(true))
 }
 
-/// Reads an argument of the first row, or `None` when it is NULL. The functions run once per batch of rows.
-fn first_row<T: FirstRow>(arguments: &mut VectorCollection, index: usize) -> Result<Option<T>> {
-    let name = T::TYPE_NAME;
-    let count = arguments.col_count();
-    if index >= count {
-        return Err(Error::invalid_input(format!(
-            "Cannot extract {name} function argument: column not found, column: {index}, columns count: {count}"
-        )));
-    }
-    if arguments.row_count()? == 0 {
-        return Err(Error::invalid_input(format!(
-            "Cannot extract {name} function argument: vector contains no rows, column: {index}, columns count: {count}"
-        )));
-    }
-
-    let mut vector = arguments.get_vector_at_mut::<Unknown>(index)?;
-    vector.flatten()?;
-    if vector.reader()?.is_null(0)? {
-        return Ok(None);
-    }
-    let id = type_id(vector.logical_type())?;
-    if id != T::Element::TYPE_ID {
-        return Err(Error::invalid_input(format!(
-            "Cannot extract {name} function argument: invalid column type: {}, expected: {}, column: {index}, columns \
-             count: {count}",
-            id as u32,
-            T::Element::TYPE_ID as u32
-        )));
-    }
-    let vector = vector.cast::<T::Element>()?;
-    let value = vector.reader()?.get(0)?;
-    Ok(value.map(T::from_element))
+/// The arguments of functions that run once per batch of rows.
+trait FirstRow {
+    /// Reads an argument of the first row, or `None` when it is NULL.
+    fn first_row<T: Argument>(&mut self, index: usize) -> Result<Option<T>>;
 }
 
-/// A type of arguments that [`first_row`] reads.
-trait FirstRow: Sized {
+impl FirstRow for VectorCollection {
+    fn first_row<T: Argument>(&mut self, index: usize) -> Result<Option<T>> {
+        let name = T::TYPE_NAME;
+        let count = self.col_count();
+        if index >= count {
+            return Err(Error::invalid_input(format!(
+                "Cannot extract {name} function argument: column not found, column: {index}, columns count: {count}"
+            )));
+        }
+        if self.row_count()? == 0 {
+            return Err(Error::invalid_input(format!(
+                "Cannot extract {name} function argument: vector contains no rows, column: {index}, columns count: \
+                 {count}"
+            )));
+        }
+
+        let mut vector = self.get_vector_at_mut::<Unknown>(index)?;
+        vector.flatten()?;
+        if vector.reader()?.is_null(0)? {
+            return Ok(None);
+        }
+
+        let id = type_id(vector.logical_type())?;
+        if id != T::Element::TYPE_ID {
+            return Err(Error::invalid_input(format!(
+                "Cannot extract {name} function argument: invalid column type: {}, expected: {}, column: {index}, \
+                 columns count: {count}",
+                id as u32,
+                T::Element::TYPE_ID as u32
+            )));
+        }
+
+        let vector = vector.cast::<T::Element>()?;
+        let value = vector.reader()?.get(0)?;
+        Ok(value.map(T::from_element))
+    }
+}
+
+/// A type of arguments that [`FirstRow`] reads.
+trait Argument: Sized {
     const TYPE_NAME: &'static str;
     type Element: ReadableNativeElement;
 
     fn from_element(element: <Self::Element as ReadableNativeElement>::Ref<'_>) -> Self;
 }
 
-impl FirstRow for i64 {
+impl Argument for i64 {
     const TYPE_NAME: &'static str = "BIGINT";
     type Element = i64;
 
@@ -80,7 +90,7 @@ impl FirstRow for i64 {
     }
 }
 
-impl FirstRow for String {
+impl Argument for String {
     const TYPE_NAME: &'static str = "VARCHAR";
     type Element = String;
 
@@ -101,10 +111,8 @@ impl<T> Listing<T> {
         capacity: usize,
         read: impl FnOnce() -> Result<Vec<T>>,
     ) -> Result<Vec<T>> {
-        let mut listing = listing
-            .ok_or_else(|| Error::internal("a listing runs without its state"))?
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let listing = listing.ok_or_else(|| Error::internal("a listing runs without its state"))?;
+        let mut listing = lock(listing);
         if let Self::Pending = *listing {
             *listing = Self::Rows(read()?.into_iter());
         }

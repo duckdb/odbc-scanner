@@ -1,5 +1,7 @@
 //! Exact conversions of DECIMAL values: unscaled integers, digits and `SQL_NUMERIC_STRUCT`.
 
+use std::str::FromStr;
+
 use duckdb_neo::types::DecimalValue;
 use odbc_defs::*;
 
@@ -10,7 +12,7 @@ const MAX_I64_DIGITS: usize = 18;
 /// A decimal number as it came from a data source, of any size.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Number {
-    pub negative: bool,
+    negative: bool,
     digits: String,
     /// The number of `digits` after the decimal point.
     scale: usize,
@@ -32,15 +34,17 @@ impl Misfit {
     }
 }
 
-impl Number {
+/// The error for text that is no finite decimal number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotANumber;
+
+impl FromStr for Number {
+    type Err = NotANumber;
+
     /// Parses a number a driver returned as text. The decimal separator is a dot or a comma; next to a dot, commas
     /// group digits. An exponent is accepted.
-    pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim_matches(' ');
-        let (negative, text) = match text.strip_prefix(['-', '+']) {
-            Some(rest) => (text.starts_with('-'), rest),
-            None => (false, text),
-        };
+    fn from_str(text: &str) -> Result<Self, NotANumber> {
+        let (negative, text) = split_sign(text.trim_matches(' '));
 
         let has_dot = text.contains('.');
         let mut separated = false;
@@ -58,19 +62,21 @@ impl Number {
                 '.' if !separated => separated = true,
                 ',' if !separated => separated = !has_dot,
                 'e' | 'E' if !number.digits.is_empty() => {
-                    number.shift(parse_exponent(&text[index + 1..])?);
+                    number.shift(parse_exponent(&text[index + 1..]).ok_or(NotANumber)?);
                     break;
                 }
-                _ => return None,
+                _ => return Err(NotANumber),
             }
         }
         if number.digits.is_empty() {
-            return None;
+            return Err(NotANumber);
         }
         number.pad_fraction();
-        Some(number)
+        Ok(number)
     }
+}
 
+impl Number {
     /// Reads a struct filled by a driver. `scale` can be negative.
     pub fn from_struct(numeric: &SQL_NUMERIC_STRUCT, scale: i32) -> Self {
         let magnitude = u128::from_le_bytes(numeric.val);
@@ -125,6 +131,7 @@ impl Number {
         if significant.len() + appended > usize::from(precision) {
             return Err(Misfit::Precision);
         }
+
         let digits = significant.bytes().map(|digit| digit - b'0');
         let digits = digits.chain(std::iter::repeat_n(0, appended));
         // At most 38 digits, which fit an i128. Most numbers fit an i64, which is faster.
@@ -143,16 +150,22 @@ impl std::fmt::Display for Number {
     }
 }
 
+/// Splits off an optional sign. Returns whether it is a minus.
+fn split_sign(text: &str) -> (bool, &str) {
+    match text.strip_prefix(['-', '+']) {
+        Some(rest) => (text.starts_with('-'), rest),
+        None => (false, text),
+    }
+}
+
 fn parse_exponent(text: &str) -> Option<i64> {
     // A number with a larger exponent fits no DECIMAL.
     const MAX_EXPONENT: i64 = 100_000;
-    let (negative, digits) = match text.strip_prefix(['-', '+']) {
-        Some(rest) => (text.starts_with('-'), rest),
-        None => (false, text),
-    };
+    let (negative, digits) = split_sign(text);
     if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
         return None;
     }
+
     let digits = digits.trim_start_matches('0');
     let exponent = if digits.is_empty() { 0 } else { digits.parse().ok()? };
     (exponent <= MAX_EXPONENT).then_some(if negative { -exponent } else { exponent })
@@ -167,21 +180,30 @@ fn format_digits(negative: bool, digits: &str, scale: usize) -> String {
     format!("{sign}{whole}{point}{fraction}")
 }
 
-/// The text of a DECIMAL value, as DuckDB casts it to VARCHAR.
-pub fn to_text(value: &DecimalValue) -> String {
-    format_digits(
-        value.value < 0,
-        &value.value.unsigned_abs().to_string(),
-        usize::from(value.scale),
-    )
+/// The forms in which DECIMAL values are passed to drivers.
+pub trait OdbcDecimal {
+    /// The text to which DuckDB casts the value.
+    fn to_text(&self) -> String;
+
+    fn to_numeric(&self) -> SQL_NUMERIC_STRUCT;
 }
 
-pub fn to_struct(value: &DecimalValue) -> SQL_NUMERIC_STRUCT {
-    SQL_NUMERIC_STRUCT {
-        precision: value.width,
-        scale: value.scale as SQLSCHAR,
-        sign: SQLCHAR::from(value.value >= 0),
-        val: value.value.unsigned_abs().to_le_bytes(),
+impl OdbcDecimal for DecimalValue {
+    fn to_text(&self) -> String {
+        format_digits(
+            self.value < 0,
+            &self.value.unsigned_abs().to_string(),
+            usize::from(self.scale),
+        )
+    }
+
+    fn to_numeric(&self) -> SQL_NUMERIC_STRUCT {
+        SQL_NUMERIC_STRUCT {
+            precision: self.width,
+            scale: self.scale as SQLSCHAR,
+            sign: SQLCHAR::from(self.value >= 0),
+            val: self.value.unsigned_abs().to_le_bytes(),
+        }
     }
 }
 
@@ -207,7 +229,7 @@ mod tests {
             ),
         ];
         for (value, expected) in cases {
-            assert_eq!(to_text(&value), expected);
+            assert_eq!(value.to_text(), expected);
         }
     }
 
@@ -229,7 +251,7 @@ mod tests {
             ("0E-20", 3, 0, 0),
         ];
         for (text, precision, scale, expected) in cases {
-            let number = Number::parse(text).unwrap_or_else(|| panic!("{text}"));
+            let number = Number::from_str(text).unwrap_or_else(|_| panic!("{text}"));
             assert_eq!(number.to_unscaled(precision, scale), Ok(expected), "{text}");
         }
     }
@@ -239,13 +261,13 @@ mod tests {
         for text in [
             "", " ", "-", "NaN", "Infinity", "1.2.3", "1,2,3", "e5", "1e", "1e+", "1ex", "1e100001", "1.2,3",
         ] {
-            assert_eq!(Number::parse(text), None, "{text}");
+            assert_eq!(Number::from_str(text), Err(NotANumber), "{text}");
         }
     }
 
     #[test]
     fn never_changes_a_value_to_make_it_fit() {
-        let misfit = |text: &str, precision, scale| Number::parse(text).unwrap().to_unscaled(precision, scale);
+        let misfit = |text: &str, precision, scale| Number::from_str(text).unwrap().to_unscaled(precision, scale);
         assert_eq!(misfit("1.005", 10, 2), Err(Misfit::Scale));
         assert_eq!(misfit("1000", 3, 0), Err(Misfit::Precision));
         assert_eq!(misfit("10", 3, 2), Err(Misfit::Precision));
@@ -255,14 +277,14 @@ mod tests {
     #[test]
     fn structs_round_trip() {
         for value in [0, 1, -1, 12345, -(10i128.pow(38) - 1)] {
-            let numeric = to_struct(&decimal(value, 38, 4));
+            let numeric = decimal(value, 38, 4).to_numeric();
             assert_eq!(Number::from_struct(&numeric, 4).to_unscaled(38, 4), Ok(value));
         }
     }
 
     #[test]
     fn structs_can_have_their_own_scale() {
-        let numeric = to_struct(&decimal(15, 38, 0));
+        let numeric = decimal(15, 38, 0).to_numeric();
         assert_eq!(Number::from_struct(&numeric, 1).to_unscaled(5, 3), Ok(1500));
         assert_eq!(Number::from_struct(&numeric, -2).to_unscaled(5, 0), Ok(1500));
         assert_eq!(Number::from_struct(&numeric, 1).to_unscaled(5, 0), Err(Misfit::Scale));

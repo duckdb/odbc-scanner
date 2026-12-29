@@ -1,11 +1,9 @@
 //! The four implicit descriptors of a statement.
 
-use std::sync::{Mutex, atomic::AtomicU32};
-
 use odbc_defs::*;
 
 use crate::{
-    handle::{OdbcHandle, Outcome},
+    handle::{Header, OdbcHandle, Outcome},
     script::Diagnostic,
     statement::Statement,
 };
@@ -20,30 +18,24 @@ pub enum Role {
 
 #[repr(C)]
 pub struct Descriptor {
-    tag: AtomicU32,
-    diagnostics: Mutex<Vec<Diagnostic>>,
+    header: Header,
     role: Role,
     statement: *const Statement,
 }
 
-// SAFETY: the tag is the first field of a `repr(C)` struct.
+// SAFETY: the header is the first field of a `repr(C)` struct.
 unsafe impl OdbcHandle for Descriptor {
     const TAG: u32 = 0x4d4f_4b04;
 
-    fn tag(&self) -> &AtomicU32 {
-        &self.tag
-    }
-
-    fn diagnostics(&self) -> &Mutex<Vec<Diagnostic>> {
-        &self.diagnostics
+    fn header(&self) -> &Header {
+        &self.header
     }
 }
 
 impl Descriptor {
     pub fn new(role: Role) -> Self {
         Self {
-            tag: AtomicU32::new(Self::TAG),
-            diagnostics: Mutex::default(),
+            header: Header::new::<Self>(),
             role,
             statement: std::ptr::null(),
         }

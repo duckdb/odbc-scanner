@@ -1,17 +1,18 @@
 //! `odbc_connect`: opens a connection and returns its id.
 
 use duckdb_neo::{
-    DuckDBType, Error, Result,
+    DuckDBType, Error, FromValue, Result,
     connection::{Context, FunctionRegistrar},
     data_chunk::VectorCollection,
     logical_type::LogicalTypeID,
     scalar::{ScalarBindCallbacks, ScalarBindInput, ScalarCallbacks, ScalarExecInput, ScalarFunctionBuilder},
     signature::{FunctionDocumentationBuilder, FunctionParameter, SignatureBuilder},
-    types::Any,
+    types::{Any, Map},
+    value::Value,
     vector::{Unknown, Vector},
 };
 
-use super::{CATEGORY, first_row, with_side_effects};
+use super::{CATEGORY, FirstRow, with_side_effects};
 use crate::{
     arguments::{binder_error, type_id},
     connection::{Connection, ConnectionAttribute, Lease, verify_external_access},
@@ -81,13 +82,15 @@ fn open(arguments: &mut VectorCollection) -> Result<Connection> {
         )));
     }
 
-    let mut url: String = first_row(arguments, 0)?.ok_or_else(|| null_argument("connection string"))?;
+    let mut url: String = arguments
+        .first_row(0)?
+        .ok_or_else(|| null_argument("connection string"))?;
     let mut access_token = String::new();
     match text_count {
-        2 => access_token = first_row(arguments, 1)?.unwrap_or_default(),
+        2 => access_token = arguments.first_row(1)?.unwrap_or_default(),
         3 => {
-            let username: String = first_row(arguments, 1)?.ok_or_else(|| null_argument("username"))?;
-            let password: String = first_row(arguments, 2)?.ok_or_else(|| null_argument("password"))?;
+            let username: String = arguments.first_row(1)?.ok_or_else(|| null_argument("username"))?;
+            let password: String = arguments.first_row(2)?.ok_or_else(|| null_argument("password"))?;
             url = with_credentials(url, &username, &password)?;
         }
         _ => {}
@@ -103,6 +106,7 @@ fn null_argument(name: &str) -> Error {
 
 fn with_credentials(mut url: String, username: &str, password: &str) -> Result<String> {
     let upper = url.to_ascii_uppercase();
+
     for (key, name) in [("UID", "username"), ("PWD", "password")] {
         if upper.contains(key) {
             return Err(Error::invalid_input(format!(
@@ -118,11 +122,12 @@ fn with_credentials(mut url: String, username: &str, password: &str) -> Result<S
 }
 
 /// The attributes in the last argument, or `None` when that is not a MAP.
-fn connection_attributes(arguments: &mut VectorCollection) -> Result<Option<Vec<ConnectionAttribute>>> {
+fn connection_attributes(arguments: &VectorCollection) -> Result<Option<Vec<ConnectionAttribute>>> {
     let count = arguments.col_count();
     if count <= 1 {
         return Ok(None);
     }
+
     let vector = arguments.get_untyped_vector_at(count - 1)?;
     if vector.logical_type().id()? != LogicalTypeID::Map {
         return Ok(None);
@@ -135,30 +140,25 @@ fn connection_attributes(arguments: &mut VectorCollection) -> Result<Option<Vec<
             "'odbc_connect' error: specified connection attribute map keys must be INTEGER",
         ));
     }
-    if !matches!(value_type, LogicalTypeID::Integer | LogicalTypeID::BigInt) {
-        return Err(Error::invalid_input(
+    match value_type {
+        LogicalTypeID::Integer => read_attributes::<i32>(&map),
+        LogicalTypeID::BigInt => read_attributes::<i64>(&map),
+        _ => Err(Error::invalid_input(
             "'odbc_connect' error: specified connection attribute map values must be INTEGER or BIGINT",
-        ));
+        )),
     }
+    .map(Some)
+}
 
+fn read_attributes<V: FromValue + Into<i64>>(map: &Value) -> Result<Vec<ConnectionAttribute>> {
     let null_entry =
         || Error::invalid_input("'odbc_connect' error: specified connection attribute map entries must not be NULL");
-    if map.is_null()? {
-        return Err(null_entry());
-    }
-    let attributes = map.children()?;
-    let attributes = attributes.as_chunks::<2>().0.iter().map(|[key, value]| {
-        let value = if value_type == LogicalTypeID::Integer {
-            value.get::<i32>()?.map(i64::from)
-        } else {
-            value.get::<i64>()?
-        };
-        Ok(ConnectionAttribute {
-            key: key.get()?.ok_or_else(null_entry)?,
-            value: value.ok_or_else(null_entry)?,
-        })
+    let Map(entries) = map.get::<Map<i32, V>>()?.ok_or_else(null_entry)?;
+    let attributes = entries.into_iter().map(|(key, value)| {
+        let value = value.ok_or_else(null_entry)?.into();
+        Ok(ConnectionAttribute { key, value })
     });
-    attributes.collect::<Result<_>>().map(Some)
+    attributes.collect()
 }
 
 /// The types of the keys and values of a MAP vector.

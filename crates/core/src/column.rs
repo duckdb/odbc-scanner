@@ -8,16 +8,12 @@ use duckdb_neo::{
     logical_type::{LogicalType, LogicalTypeID},
     types::DecimalSignature,
 };
-use odbc_defs::*;
-
-use crate::{
-    decimal::MAX_PRECISION,
-    odbc::{
-        Statement,
-        vendor::{SQL_DB2_BLOB, SQL_DB2_CLOB, SQL_DB2_DBCLOB, SQL_SS_TIME2, SQL_SS_TIMESTAMPOFFSET},
-    },
-    quirks::Quirks,
+use odbc_defs::{
+    vendor::{SQL_DB2_BLOB, SQL_DB2_CLOB, SQL_DB2_DBCLOB, SQL_SS_TIME2, SQL_SS_TIMESTAMPOFFSET},
+    *,
 };
+
+use crate::{decimal::MAX_PRECISION, odbc::Statement, quirks::Quirks};
 
 /// A result column as the driver describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -266,6 +262,7 @@ pub fn check_same(expected: &[Column], actual: &[Column], query: &str) -> Result
             actual.len()
         )));
     }
+
     let mut names = expected.iter().zip(actual).enumerate();
     match names.find(|(_, (expected, actual))| expected.name != actual.name) {
         Some((index, (expected, actual))) => Err(Error::invalid_input(format!(

@@ -2,6 +2,7 @@
 
 use std::{
     fmt,
+    str::FromStr,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -14,7 +15,7 @@ use odbc_defs::*;
 use crate::{
     lexer::{Lexer, Token},
     names,
-    value::{Value, parse_date, parse_guid, parse_hex, parse_time, parse_timestamp, parse_wide},
+    value::{Value, parse_hex, parse_timestamp, parse_wide},
 };
 
 /// Upper bound for `repeat` and `ROWS`, so that a typing error does not exhaust the memory.
@@ -184,18 +185,23 @@ const FUNCTIONS: &[(&str, Function)] = &[
 ];
 
 impl Function {
-    fn parse(name: &str) -> Option<Self> {
-        FUNCTIONS
-            .iter()
-            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
-            .map(|(_, function)| *function)
-    }
-
     pub fn name(self) -> &'static str {
         FUNCTIONS
             .iter()
             .find(|(_, function)| *function == self)
             .map_or("", |(name, _)| *name)
+    }
+}
+
+impl FromStr for Function {
+    type Err = SyntaxError;
+
+    fn from_str(name: &str) -> ParseResult<Self> {
+        FUNCTIONS
+            .iter()
+            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
+            .map(|(_, function)| *function)
+            .ok_or_else(|| SyntaxError(format!("unknown function {name}")))
     }
 }
 
@@ -214,6 +220,33 @@ impl Diagnostic {
             message: message.into(),
         }
     }
+}
+
+macro_rules! diagnostics {
+    ($($name:ident: $state:literal $message:literal,)+) => {
+        /// What more than one function reports.
+        impl Diagnostic {
+            $(pub fn $name() -> Self {
+                Self::new($state, concat!("[Mock] ", $message))
+            })+
+        }
+    };
+}
+
+diagnostics! {
+    function_sequence: "HY010" "Function sequence error",
+    invalid_cursor: "24000" "Invalid cursor state",
+    invalid_index: "07009" "Invalid descriptor index",
+    invalid_length: "HY090" "Invalid string or buffer length",
+    invalid_c_type: "HY003" "Program type out of range",
+    null_pointer: "HY009" "Invalid use of null pointer",
+    unknown_field: "HY091" "Invalid descriptor field identifier",
+    unknown_attribute: "HY092" "Invalid attribute/option identifier",
+    invalid_attribute_value: "HY024" "Invalid attribute value",
+    truncated_text: "01004" "String data, right truncated",
+    truncated_fraction: "01S07" "Fractional truncation",
+    out_of_range: "22003" "Numeric value out of range",
+    invalid_text: "22018" "Invalid character value for cast specification",
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -286,6 +319,7 @@ impl Rule {
         if !matches {
             return false;
         }
+
         let number = self.matched_calls.fetch_add(1, Ordering::Relaxed) + 1;
         self.call.is_none_or(|wanted| wanted == number)
     }
@@ -302,19 +336,21 @@ pub fn is_command(text: &str) -> bool {
     first.is_some_and(|word| FIRST_WORDS.contains(&word))
 }
 
-pub fn parse(text: &str) -> ParseResult<Command> {
-    let mut parser = Parser::new(text)?;
-    let command = parser.command()?;
-    parser.expect_end()?;
-    Ok(command)
+impl FromStr for Command {
+    type Err = SyntaxError;
+
+    fn from_str(text: &str) -> ParseResult<Self> {
+        Parser::parse_all(text, Parser::command)
+    }
 }
 
-/// Parses clauses without a leading `DEFINE … AS`.
-pub fn parse_behaviour(text: &str) -> ParseResult<Behaviour> {
-    let mut parser = Parser::new(text)?;
-    let behaviour = parser.behaviour()?;
-    parser.expect_end()?;
-    Ok(behaviour)
+/// Clauses without a leading `DEFINE … AS`.
+impl FromStr for Behaviour {
+    type Err = SyntaxError;
+
+    fn from_str(text: &str) -> ParseResult<Self> {
+        Parser::parse_all(text, Parser::behaviour)
+    }
 }
 
 struct Parser {
@@ -323,11 +359,15 @@ struct Parser {
 }
 
 impl Parser {
-    fn new(text: &str) -> ParseResult<Self> {
-        Ok(Self {
+    /// Parses a text that has nothing behind the `item`.
+    fn parse_all<T>(text: &str, item: impl FnOnce(&mut Self) -> ParseResult<T>) -> ParseResult<T> {
+        let mut parser = Self {
             tokens: Lexer::new(text).tokens()?,
             position: 0,
-        })
+        };
+        let parsed = item(&mut parser)?;
+        parser.expect_end()?;
+        Ok(parsed)
     }
 
     fn peek(&self) -> Option<&Token> {
@@ -437,6 +477,7 @@ impl Parser {
                 break;
             }
         }
+
         let widths = [Some(&behaviour.columns), behaviour.executed_columns.as_ref()];
         for rows in &behaviour.rows {
             if !widths
@@ -549,6 +590,7 @@ impl Parser {
             other => return Self::unexpected(other, "a column name"),
         };
         let mut column = Column::new(name, self.data_type()?);
+
         loop {
             if self.accept_word("UNSIGNED") {
                 column.unsigned = true;
@@ -572,9 +614,7 @@ impl Parser {
 
     fn rule(&mut self, effect: impl FnOnce(&mut Self) -> ParseResult<Effect>) -> ParseResult<Arc<Rule>> {
         let function = match self.next() {
-            Some(Token::Word(name)) => {
-                Function::parse(&name).ok_or_else(|| SyntaxError(format!("unknown function {name}")))?
-            }
+            Some(Token::Word(name)) => name.parse()?,
             other => return Self::unexpected(other, "a function name"),
         };
         let mut argument = None;
@@ -600,6 +640,7 @@ impl Parser {
         effect: impl FnOnce(&mut Self) -> ParseResult<Effect>,
     ) -> ParseResult<Arc<Rule>> {
         let (mut column, mut row, mut call) = (None, None, None);
+
         loop {
             if self.accept_word("COLUMN") {
                 column = Some(self.integer()?);
@@ -642,10 +683,10 @@ impl Parser {
                 let parsed = match prefix.as_str() {
                     "x" => parse_hex(&text).map(Value::Binary),
                     "w" => parse_wide(&text).map(Value::Wide),
-                    "d" => parse_date(&text).map(Value::Date),
-                    "t" => parse_time(&text).map(Value::Time),
+                    "d" => text.parse().ok().map(Value::Date),
+                    "t" => text.parse().ok().map(Value::Time),
                     "ts" => parse_timestamp(&text),
-                    "g" => parse_guid(&text).map(Value::Guid),
+                    "g" => text.parse().ok().map(Value::Guid),
                     _ => return Err(SyntaxError(format!("unknown literal prefix {prefix}"))),
                 };
                 parsed.ok_or_else(|| SyntaxError(format!("invalid literal {prefix}'{text}'")))
@@ -703,11 +744,11 @@ mod tests {
     use super::*;
 
     fn behaviour(text: &str) -> Behaviour {
-        parse_behaviour(text).unwrap()
+        text.parse().unwrap()
     }
 
     fn error(text: &str) -> String {
-        parse(text).unwrap_err().0
+        text.parse::<Command>().unwrap_err().0
     }
 
     #[test]
@@ -811,14 +852,15 @@ mod tests {
 
     #[test]
     fn commands_for_the_driver() {
-        assert!(matches!(parse("JOURNAL"), Ok(Command::Journal)));
-        assert!(matches!(parse("CLEAR JOURNAL"), Ok(Command::ClearJournal)));
-        assert!(matches!(parse("UNDEFINE"), Ok(Command::Undefine)));
+        assert!(matches!("JOURNAL".parse(), Ok(Command::Journal)));
+        assert!(matches!("CLEAR JOURNAL".parse(), Ok(Command::ClearJournal)));
+        assert!(matches!("UNDEFINE".parse(), Ok(Command::Undefine)));
         assert!(matches!(
-            parse("DEFINE CONNECTION AS COUNT 1"),
+            "DEFINE CONNECTION AS COUNT 1".parse(),
             Ok(Command::Define(Target::Connection, _))
         ));
-        let Ok(Command::Define(Target::StatementsStartingWith(prefix), _)) = parse("DEFINE 'INSERT' AS COUNT 1") else {
+        let Ok(Command::Define(Target::StatementsStartingWith(prefix), _)) = "DEFINE 'INSERT' AS COUNT 1".parse()
+        else {
             panic!("not a definition");
         };
         assert_eq!(prefix, "INSERT");
