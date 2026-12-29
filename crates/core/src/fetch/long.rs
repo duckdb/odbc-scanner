@@ -212,8 +212,12 @@ impl<D: LongData> LongReader<D> {
     /// Makes room for a value of `len` units. The driver decides about the size, which can be anything.
     fn resize(&mut self, len: usize) -> Result<()> {
         let len = self.start.saturating_add(len);
+        if len <= self.buffer.len() {
+            self.buffer.truncate(len);
+            return Ok(());
+        }
         self.buffer
-            .try_reserve_exact(len.saturating_sub(self.buffer.len()))
+            .try_reserve_exact(len - self.buffer.len())
             .map_err(|error| {
                 Error::invalid_input(format!("Cannot fetch a value of {len} characters or bytes: {error}"))
             })?;
@@ -305,7 +309,10 @@ impl ColumnFetcher for TextFetcher {
     fn fetch(&mut self, source: Source<'_>) -> Result<()> {
         self.reader.buffer.clear();
         let end = self.reader.read(source)?.then(|| {
-            self.text.push_str(&String::from_utf16_lossy(&self.reader.buffer));
+            let characters = char::decode_utf16(self.reader.buffer.iter().copied());
+            // Unpaired surrogates become U+FFFD.
+            self.text
+                .extend(characters.map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER)));
             self.text.len()
         });
         self.ends.0.push(end);
