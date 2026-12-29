@@ -1,0 +1,59 @@
+# name: test/sql/mock/long_text.test
+# description: text longer than the first buffer of 4095 characters
+# group: [mock_long_text]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query III
+SELECT length(a), a = repeat('ab', length(a) // 2) || repeat('a', length(a) % 2), typeof(a)
+FROM odbc_query(getvariable('conn'), $$COLUMNS a LONGVARCHAR; ROW repeat('ab', 2047); ROW repeat('ab', 2048); ROW repeat('ab', 2049); ROW repeat('ab', 50000)$$)
+----
+4094	true	VARCHAR
+4096	true	VARCHAR
+4098	true	VARCHAR
+100000	true	VARCHAR
+
+query I
+SELECT a = repeat('x', 4095) FROM odbc_query(getvariable('conn'), $$COLUMNS a LONGVARCHAR; ROW repeat('x', 4095)$$)
+----
+true
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+query I
+SELECT a = repeat('x', 100001) FROM odbc_query(getvariable('conn'), $$COLUMNS a WLONGVARCHAR; ROW repeat('x', 100001)$$)
+----
+true
+
+# the second read returns the whole tail
+
+query II
+SELECT call, count(*) FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLGetData' GROUP BY call
+----
+SQLGetData	2
+
+# several long columns and rows, a pair of surrogates across the border
+
+query III
+SELECT length(a), length(b), a = repeat('a😀', 4000) AND b = repeat('😀', 4000) FROM
+odbc_query(getvariable('conn'), $$COLUMNS a WLONGVARCHAR, b WLONGVARCHAR; ROW repeat('a😀', 4000), repeat('😀', 4000); ROW NULL, 'x'; ROW repeat('a😀', 4000), repeat('😀', 4000)$$)
+----
+8000	4000	true
+NULL	1	false
+8000	4000	true
+
+# an odd total length loses the incomplete character
+
+query II
+SELECT length(a), a = repeat('x', 5000) FROM odbc_query(getvariable('conn'), $$COLUMNS a WLONGVARCHAR; ROW repeat('x', 5000); LENGTH 10001 CALL 1; LENGTH 1811 CALL 2$$)
+----
+5000	true
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

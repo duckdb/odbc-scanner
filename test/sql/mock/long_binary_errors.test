@@ -1,0 +1,55 @@
+# name: test/sql/mock/long_binary_errors.test
+# description: failures while long binary data is read
+# group: [mock_long_binary_errors]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a VARBINARY(9); ROW x'00'; FAIL SQLGetData 'HY000' 9 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' for VARBINARY failed, column index: 1, query: 'COLUMNS a VARBINARY(9); ROW x'00'; FAIL SQLGetData 'HY000' 9 'Read error'', return: -1, diagnostics: 'HY000(9): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a LONGVARBINARY; ROW repeat(x'00', 9000); FAIL SQLGetData CALL 2 'HY000' 9 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' tail for VARBINARY failed, column index: 1, query: 'COLUMNS a LONGVARBINARY; ROW repeat(x'00', 9000); FAIL SQLGetData CALL 2 'HY000' 9 'Read error'', return: -1, diagnostics: 'HY000(9): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a LONGVARBINARY; PARTS UNKNOWN; ROW repeat(x'00', 9000); FAIL SQLGetData CALL 2 'HY000' 9 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' multi for VARBINARY failed, read number: 1 column index: 1, query: 'COLUMNS a LONGVARBINARY; PARTS UNKNOWN; ROW repeat(x'00', 9000); FAIL SQLGetData CALL 2 'HY000' 9 'Read error'', return: -1, prev written: 8192, diagnostics: 'HY000(9): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a LONGVARBINARY; PARTS SINGLE; ROW repeat(x'00', 9000); FAIL SQLGetData CALL 2 'HY000' 9 'Read error'$$, var_len_data_single_part=TRUE)
+----
+Invalid Input Error: 'SQLGetData' single part for VARBINARY tail failed, column index: 1, query: 'COLUMNS a LONGVARBINARY; PARTS SINGLE; ROW repeat(x'00', 9000); FAIL SQLGetData CALL 2 'HY000' 9 'Read error'', return: -1, diagnostics: 'HY000(9): Read error'
+
+# lengths that do not match
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a LONGVARBINARY; ROW repeat(x'00', 9000); LENGTH 10000 CALL 1$$)
+----
+Invalid Input Error: 'SQLGetData' for VARBINARY failed due to inconsistent tail length reported by the driver, column index: 1, query: 'COLUMNS a LONGVARBINARY; ROW repeat(x'00', 9000); LENGTH 10000 CALL 1', return: 0, head length: 8192, tail length expected: 1808, actual: 808
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a LONGVARBINARY; ROW repeat(x'00', 9000); LENGTH 1 CALL 2$$)
+----
+Invalid Input Error: 'SQLGetData' for VARBINARY failed due to inconsistent tail length reported by the driver, column index: 1, query: 'COLUMNS a LONGVARBINARY; ROW repeat(x'00', 9000); LENGTH 1 CALL 2', return: 0, head length: 8192, tail length expected: 808, actual: 1
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a LONGVARBINARY; PARTS SINGLE; ROW repeat(x'00', 9000)$$)
+----
+Invalid Input Error: 'SQLGetData' for VARBINARY failed due to inconsistent tail length reported by the driver, column index: 1, query: 'COLUMNS a LONGVARBINARY; PARTS SINGLE; ROW repeat(x'00', 9000)', return: 1, head length: 8192, tail length expected: 808, actual: 9000
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a LONGVARBINARY; ROW repeat(x'00', 9000)$$, var_len_data_single_part=TRUE)
+----
+Invalid Input Error: 'SQLGetData' single part for VARBIANRY failed due to inconsistent part length reported by the driver, column index: 1, query: 'COLUMNS a LONGVARBINARY; ROW repeat(x'00', 9000)', return: 0, first read length: 9000, actual: 808
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

@@ -1,0 +1,68 @@
+# name: test/sql/mock/query_get_data_failures.test
+# description: failures of SQLGetData for every type
+# group: [mock_query_get_data_failures]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a BIT; ROW 1; FAIL SQLGetData 'HY000' 1 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' failed, C type: -7, column index: 1, column type: code: -7, concise type: -7, type name: 'BIT', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a BIT; ROW 1; FAIL SQLGetData 'HY000' 1 'Read error'', return: -1, diagnostics: 'HY000(1): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a INTEGER UNSIGNED; ROW 1; FAIL SQLGetData 'HY000' 1 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' failed, C type: -18, column index: 1, column type: code: 4, concise type: 4, type name: 'INTEGER', unsigned: 1, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a INTEGER UNSIGNED; ROW 1; FAIL SQLGetData 'HY000' 1 'Read error'', return: -1, diagnostics: 'HY000(1): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a REAL; ROW 1; FAIL SQLGetData 'HY000' 1 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' failed, C type: 7, column index: 1, column type: code: 7, concise type: 7, type name: 'REAL', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a REAL; ROW 1; FAIL SQLGetData 'HY000' 1 'Read error'', return: -1, diagnostics: 'HY000(1): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DOUBLE; ROW 1; FAIL SQLGetData 'HY000' 1 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' failed, C type: 8, column index: 1, column type: code: 8, concise type: 8, type name: 'DOUBLE', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a DOUBLE; ROW 1; FAIL SQLGetData 'HY000' 1 'Read error'', return: -1, diagnostics: 'HY000(1): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(5,1); ROW 1; FAIL SQLGetData 'HY000' 1 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' failed, C type: 2, column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 5, scale: 1, source precision: 5,  query: 'COLUMNS a DECIMAL(5,1); ROW 1; FAIL SQLGetData 'HY000' 1 'Read error'', return: -1, diagnostics: 'HY000(1): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a GUID; ROW NULL; FAIL SQLGetData 'HY000' 1 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' for UUID failed, column index: 1, query: 'COLUMNS a GUID; ROW NULL; FAIL SQLGetData 'HY000' 1 'Read error'', return: -1, diagnostics: 'HY000(1): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DATE; ROW NULL; FAIL SQLGetData 'HY000' 1 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' failed, C type: 91, column index: 1, column type: code: 9, concise type: 91, type name: 'DATE', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a DATE; ROW NULL; FAIL SQLGetData 'HY000' 1 'Read error'', return: -1, diagnostics: 'HY000(1): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a TIME; ROW NULL; FAIL SQLGetData 'HY000' 1 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' failed, C type: 92, column index: 1, column type: code: 9, concise type: 92, type name: 'TIME', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a TIME; ROW NULL; FAIL SQLGetData 'HY000' 1 'Read error'', return: -1, diagnostics: 'HY000(1): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a SS_TIME2; ROW NULL; FAIL SQLGetData 'HY000' 1 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' failed, C type: -154, column index: 1, column type: code: -154, concise type: -154, type name: 'SS_TIME2', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a SS_TIME2; ROW NULL; FAIL SQLGetData 'HY000' 1 'Read error'', return: -1, diagnostics: 'HY000(1): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a TIMESTAMP; ROW NULL; FAIL SQLGetData 'HY000' 1 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' failed, C type: 93, column index: 1, column type: code: 9, concise type: 93, type name: 'TIMESTAMP', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a TIMESTAMP; ROW NULL; FAIL SQLGetData 'HY000' 1 'Read error'', return: -1, diagnostics: 'HY000(1): Read error'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a SS_TIMESTAMPOFFSET; ROW NULL; FAIL SQLGetData 'HY000' 1 'Read error'$$)
+----
+Invalid Input Error: 'SQLGetData' failed, C type: -2, column index: 1, column type: code: -155, concise type: -155, type name: 'SS_TIMESTAMPOFFSET', unsigned: 0, precision: 0, scale: 0, source precision: 0,  query: 'COLUMNS a SS_TIMESTAMPOFFSET; ROW NULL; FAIL SQLGetData 'HY000' 1 'Read error'', return: -1, diagnostics: 'HY000(1): Read error'
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

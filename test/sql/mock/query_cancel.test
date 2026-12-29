@@ -1,0 +1,82 @@
+# name: test/sql/mock/query_cancel.test
+# description: odbc_cancel_query interrupts a statement that another thread executes
+# group: [mock_query_cancel]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+# nothing is executed on the connection, or there is no such connection
+
+statement ok
+SET VARIABLE idle = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query I
+SELECT odbc_cancel_query(getvariable('idle'))
+----
+false
+
+query I
+SELECT odbc_cancel_query(1)
+----
+false
+
+statement error
+SELECT odbc_cancel_query(NULL)
+----
+'odbc_cancel_query' error: specified ODBC connection must be not NULL
+
+# one thread executes a slow statement, the other one cancels it
+
+statement ok
+CREATE TABLE connections AS SELECT odbc_connect('Driver=${ODBC_MOCK_DRIVER}') AS slow, getvariable('idle') AS timer
+
+concurrentloop threadid 0 2
+
+onlyif threadid=0
+statement ok
+SET VARIABLE slow = (SELECT slow FROM connections)
+
+onlyif threadid=0
+statement error
+FROM odbc_query(getvariable('slow'), 'COUNT 1; SLEEP 60000')
+----
+'SQLExecute' failed, query: 'COUNT 1; SLEEP 60000', return: -1, diagnostics: 'HY008(0): [Mock] Operation canceled'
+
+onlyif threadid=1
+statement ok
+SET VARIABLE timer = (SELECT timer FROM connections)
+
+onlyif threadid=1
+statement ok
+FROM odbc_query(getvariable('timer'), 'COUNT 1; SLEEP 2000')
+
+onlyif threadid=1
+query I
+SELECT odbc_cancel_query((SELECT slow FROM connections))
+----
+true
+
+endloop
+
+# the connection works afterwards
+
+statement ok
+SET VARIABLE slow = (SELECT slow FROM connections)
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('slow'), 'JOURNAL') WHERE call IN ('SQLExecute', 'SQLCancel')
+----
+SQLExecute	COUNT 1; SLEEP 60000
+SQLCancel	interrupted
+
+query I
+FROM odbc_query(getvariable('slow'), 'COUNT 5; SLEEP 1')
+----
+5
+
+statement ok
+SELECT odbc_close(getvariable('slow'))
+
+statement ok
+SELECT odbc_close(getvariable('idle'))

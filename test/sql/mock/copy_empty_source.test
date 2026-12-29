@@ -1,0 +1,33 @@
+# name: test/sql/mock/copy_empty_source.test
+# description: a source without rows
+# group: [mock_copy_empty_source]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a WHERE false', dest_table='t')
+----
+true	0
+
+# the text for no columns and rows is prepared nevertheless
+
+query II
+SELECT call, replace(detail, chr(10), '|') FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call <> 'SQLFreeStmt'
+----
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 0
+SQLPrepare	INSERT INTO t (|) VALUES|
+SQLEndTran	SQL_COMMIT
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 1
+
+query III
+SELECT completed, rows_processed, replace(table_ddl, chr(10), '|') FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a WHERE false', dest_table='t', create_table=TRUE)
+----
+true	0	CREATE TABLE t (|)
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

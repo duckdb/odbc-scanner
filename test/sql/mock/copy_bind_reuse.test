@@ -1,0 +1,101 @@
+# name: test/sql/mock/copy_bind_reuse.test
+# description: parameters of a fixed size are bound only once
+# group: [mock_copy_bind_reuse]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT i::INTEGER AS a, i::VARCHAR AS b, i::DOUBLE AS c FROM range(4) r(i)', dest_table='t', batch_size=1)
+
+query III
+SELECT call, CASE WHEN call <> 'SQLExecute' THEN detail END, parameters FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLBindParameter', 'SQLFreeStmt') OR call = 'SQLExecute' AND parameters IS NOT NULL ORDER BY seq
+----
+SQLFreeStmt	SQL_RESET_PARAMS	NULL
+SQLBindParameter	1: SQL_C_SLONG to SQL_INTEGER(0, 0)	NULL
+SQLBindParameter	2: SQL_C_WCHAR to SQL_WVARCHAR(1, 0)	NULL
+SQLBindParameter	3: SQL_C_DOUBLE to SQL_DOUBLE(0, 0)	NULL
+SQLFreeStmt	SQL_CLOSE	NULL
+SQLExecute	NULL	0, '0', 0
+SQLBindParameter	2: SQL_C_WCHAR to SQL_WVARCHAR(1, 0)	NULL
+SQLFreeStmt	SQL_CLOSE	NULL
+SQLExecute	NULL	1, '1', 1
+SQLBindParameter	2: SQL_C_WCHAR to SQL_WVARCHAR(1, 0)	NULL
+SQLFreeStmt	SQL_CLOSE	NULL
+SQLExecute	NULL	2, '2', 2
+SQLBindParameter	2: SQL_C_WCHAR to SQL_WVARCHAR(1, 0)	NULL
+SQLFreeStmt	SQL_CLOSE	NULL
+SQLExecute	NULL	3, '3', 3
+SQLFreeStmt	SQL_CLOSE	NULL
+
+# a NULL changes the type of the binding
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT CASE WHEN i % 2 = 0 THEN i::INTEGER END AS a FROM range(4) r(i)', dest_table='t', batch_size=1)
+
+query III
+SELECT call, CASE WHEN call <> 'SQLExecute' THEN detail END, parameters FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLBindParameter' OR call = 'SQLExecute' AND parameters IS NOT NULL ORDER BY seq
+----
+SQLBindParameter	1: SQL_C_SLONG to SQL_INTEGER(0, 0)	NULL
+SQLExecute	NULL	0
+SQLBindParameter	1: SQL_C_DEFAULT to SQL_UNKNOWN_TYPE(1, 0)	NULL
+SQLExecute	NULL	NULL
+SQLBindParameter	1: SQL_C_SLONG to SQL_INTEGER(0, 0)	NULL
+SQLExecute	NULL	2
+SQLBindParameter	1: SQL_C_DEFAULT to SQL_UNKNOWN_TYPE(1, 0)	NULL
+SQLExecute	NULL	NULL
+
+# in batches, with a rest that is bound anew
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT i::INTEGER AS a FROM range(7) r(i)', dest_table='t', batch_size=2)
+
+query III
+SELECT call, CASE WHEN call <> 'SQLExecute' THEN detail END, parameters FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLBindParameter', 'SQLFreeStmt') OR call = 'SQLExecute' AND parameters IS NOT NULL ORDER BY seq
+----
+SQLFreeStmt	SQL_RESET_PARAMS	NULL
+SQLBindParameter	1: SQL_C_SLONG to SQL_INTEGER(0, 0)	NULL
+SQLBindParameter	2: SQL_C_SLONG to SQL_INTEGER(0, 0)	NULL
+SQLFreeStmt	SQL_CLOSE	NULL
+SQLExecute	NULL	0, 1
+SQLFreeStmt	SQL_CLOSE	NULL
+SQLExecute	NULL	2, 3
+SQLFreeStmt	SQL_CLOSE	NULL
+SQLExecute	NULL	4, 5
+SQLFreeStmt	SQL_RESET_PARAMS	NULL
+SQLBindParameter	1: SQL_C_SLONG to SQL_INTEGER(0, 0)	NULL
+SQLFreeStmt	SQL_CLOSE	NULL
+SQLExecute	NULL	6
+SQLFreeStmt	SQL_CLOSE	NULL
+
+# from chunk to chunk
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), source_query='SELECT i::INTEGER AS a FROM range(5000) r(i)', dest_table='t', batch_size=1024)
+----
+false	2048
+false	4096
+true	5000
+
+query II
+SELECT call, count(*) FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLBindParameter', 'SQLExecute', 'SQLPrepare') GROUP BY call ORDER BY call
+----
+SQLBindParameter	1928
+SQLExecute	5
+SQLPrepare	2
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

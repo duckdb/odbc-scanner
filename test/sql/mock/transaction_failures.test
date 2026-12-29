@@ -1,0 +1,73 @@
+# name: test/sql/mock/transaction_failures.test
+# description: failures of the driver in transaction functions
+# group: [mock_transaction_failures]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE CONNECTION AS FAIL SQLSetConnectAttr(SQL_ATTR_AUTOCOMMIT) 'HY000' 1 'No transactions'; FAIL SQLEndTran(SQL_COMMIT) '40001' 2 'Conflict';
+  FAIL SQLEndTran(SQL_ROLLBACK) '08S01' 3 'Link down'$$)
+
+statement error
+SELECT odbc_begin_transaction(getvariable('conn'))
+----
+Invalid Input Error: 'SQLSetConnectAttr' failed for SQL_AUTOCOMMIT_OFF, return: -1, diagnostics: 'HY000(1): No transactions'
+
+statement error
+SELECT odbc_commit(getvariable('conn'))
+----
+Invalid Input Error: 'SQLEndTran' failed for SQL_COMMIT, return: -1, diagnostics: '40001(2): Conflict'
+
+statement error
+SELECT odbc_rollback(getvariable('conn'))
+----
+Invalid Input Error: 'SQLEndTran' failed for SQL_ROLLBACK, return: -1, diagnostics: '08S01(3): Link down'
+
+# the connection can still be used
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'UNDEFINE')
+
+statement ok
+SELECT odbc_begin_transaction(getvariable('conn'))
+
+statement ok
+SELECT odbc_commit(getvariable('conn'))
+
+statement error
+SELECT odbc_begin_transaction(NULL)
+----
+Invalid Input Error: 'odbc_begin_transaction' error: specified ODBC connection must be not NULL
+
+statement error
+SELECT odbc_commit(NULL)
+----
+Invalid Input Error: 'odbc_commit' error: specified ODBC connection must be not NULL
+
+statement error
+SELECT odbc_rollback(NULL)
+----
+Invalid Input Error: 'odbc_rollback' error: specified ODBC connection must be not NULL
+
+statement error
+SELECT odbc_begin_transaction(1)
+----
+Invalid Input Error: 'odbc_begin_transaction' error: open ODBC connection not found, id: 1
+
+statement error
+SELECT odbc_commit(2)
+----
+Invalid Input Error: 'odbc_commit' error: open ODBC connection not found, id: 2
+
+statement error
+SELECT odbc_rollback(3)
+----
+Invalid Input Error: 'odbc_rollback' error: open ODBC connection not found, id: 3
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

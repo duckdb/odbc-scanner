@@ -1,0 +1,76 @@
+# name: test/sql/mock/copy_create_table_commit.test
+# description: commit_after_create_table
+# group: [mock_copy_create_table_commit]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t', create_table=TRUE, commit_after_create_table=TRUE)
+
+query II
+SELECT call, replace(detail, chr(10), '|') FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLExecDirect', 'SQLExecute', 'SQLEndTran', 'SQLSetConnectAttr')
+----
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 0
+SQLExecDirect	CREATE TABLE t (|    "a" INTEGER|)
+SQLEndTran	SQL_COMMIT
+SQLExecute	INSERT INTO t (|"a"|) VALUES|(?)
+SQLEndTran	SQL_COMMIT
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 1
+
+# not without a transaction
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t', create_table=TRUE, commit_after_create_table=TRUE, copy_in_transaction=FALSE)
+
+query II
+SELECT call, replace(detail, chr(10), '|') FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLExecDirect', 'SQLExecute', 'SQLEndTran', 'SQLSetConnectAttr')
+----
+SQLExecDirect	CREATE TABLE t (|    "a" INTEGER|)
+SQLExecute	INSERT INTO t (|"a"|) VALUES|(?)
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+# the default for Firebird
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=Firebird')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t', create_table=TRUE)
+
+query II
+SELECT call, replace(detail, chr(10), '|') FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLExecDirect', 'SQLExecute', 'SQLEndTran', 'SQLSetConnectAttr')
+----
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 0
+SQLExecDirect	CREATE TABLE t (|    "a" INTEGER|)
+SQLEndTran	SQL_COMMIT
+SQLExecute	INSERT INTO t (|"a"|) VALUES|(?)
+SQLEndTran	SQL_COMMIT
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 1
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t', create_table=TRUE, commit_after_create_table=FALSE)
+
+query II
+SELECT call, replace(detail, chr(10), '|') FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLExecDirect', 'SQLExecute', 'SQLEndTran', 'SQLSetConnectAttr')
+----
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 0
+SQLExecDirect	CREATE TABLE t (|    "a" INTEGER|)
+SQLExecute	INSERT INTO t (|"a"|) VALUES|(?)
+SQLEndTran	SQL_COMMIT
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 1
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

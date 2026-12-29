@@ -1,0 +1,43 @@
+# name: test/sql/mock/column_floats.test
+# description: floating point columns, read by SQLGetData and through bound columns
+# group: [mock_column_floats]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query III
+SELECT * FROM odbc_query(getvariable('conn'), $$COLUMNS a REAL, b FLOAT, c DOUBLE; ROW 1.5, 2.25, -3.125; ROW 1e-3, 1e300, -1e-300;
+  ROW 'NaN', 'inf', '-inf'; ROW NULL, NULL, NULL$$)
+----
+1.5	2.25	-3.125
+0.001	1e+300	-1e-300
+nan	inf	-inf
+NULL	NULL	NULL
+
+query III
+SELECT * FROM odbc_query(getvariable('conn'), $$COLUMNS a REAL, b FLOAT, c DOUBLE; ROW 1.5, 2.25, -3.125; ROW 1e-3, 1e300, -1e-300;
+  ROW 'NaN', 'inf', '-inf'; ROW NULL, NULL, NULL$$, enable_columns_binding=TRUE)
+----
+1.5	2.25	-3.125
+0.001	1e+300	-1e-300
+nan	inf	-inf
+NULL	NULL	NULL
+
+query III
+SELECT typeof(a), typeof(b), typeof(c) FROM odbc_query(getvariable('conn'), 'COLUMNS a REAL, b FLOAT, c DOUBLE; ROW 1, 2, 3')
+----
+FLOAT	DOUBLE	DOUBLE
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLGetData' LIMIT 3
+----
+SQLGetData	1: SQL_C_FLOAT
+SQLGetData	2: SQL_C_DOUBLE
+SQLGetData	3: SQL_C_DOUBLE
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

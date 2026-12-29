@@ -1,0 +1,35 @@
+# name: test/sql/mock/param_binary.test
+# description: BLOB parameters
+# group: [mock_param_binary]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query IIIII
+SELECT c_type, sql_type, column_size, indicator, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?, ?', params=row('\x00\x01\xFF\x00'::BLOB, 'a'::BLOB, ''::BLOB))
+----
+SQL_C_BINARY	SQL_VARBINARY	4	4	0001FF00
+SQL_C_BINARY	SQL_VARBINARY	1	1	61
+SQL_C_BINARY	SQL_VARBINARY	0	0	(empty)
+
+query III
+SELECT c_type, sql_type, value FROM odbc_query(getvariable('conn'), 'BINDINGS ? BINARY(9), ? LONGVARBINARY, ? VARCHAR(9)', params=row('a'::BLOB, 'b'::BLOB, 'c'::BLOB))
+----
+SQL_C_BINARY	SQL_VARBINARY	61
+SQL_C_BINARY	SQL_VARBINARY	62
+SQL_C_BINARY	SQL_VARBINARY	63
+
+# more than 4000 bytes are long
+
+query III
+SELECT sql_type, column_size, indicator FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?', params=row(repeat('x', 4000)::BLOB, repeat('x', 4001)::BLOB))
+----
+SQL_VARBINARY	4000	4000
+SQL_LONGVARBINARY	4001	4001
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

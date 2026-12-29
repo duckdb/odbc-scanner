@@ -1,0 +1,38 @@
+# name: test/sql/mock/decimal_metadata.test
+# description: DECIMAL and NUMERIC column types by the reported precision and scale
+# group: [mock_decimal_metadata]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query IIIIII
+SELECT typeof(a), typeof(b), typeof(c), typeof(d), typeof(e), typeof(f)
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2), b NUMERIC(9,0), c DECIMAL(18,18), d NUMERIC(38,10), e DECIMAL(1,1), f DECIMAL(38,38); ROW NULL, NULL, NULL, NULL, NULL, NULL$$)
+----
+DECIMAL(4,2)	DECIMAL(9,0)	DECIMAL(18,18)	DECIMAL(38,10)	DECIMAL(1,1)	DECIMAL(38,38)
+
+# without a precision and with one above 38 the widest type is used
+
+query II
+SELECT typeof(a), typeof(b) FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL, b DECIMAL(39,5); ROW NULL, NULL$$)
+----
+DECIMAL(38,0)	DECIMAL(38,5)
+
+# a scale above the precision is cut
+
+query II
+SELECT typeof(a), typeof(b) FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,7), b DECIMAL(50,45); ROW NULL, NULL$$)
+----
+DECIMAL(4,4)	DECIMAL(38,38)
+
+statement error
+FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER, b DECIMAL(10,-2)')
+----
+Binder Error: Decimal numbers with a negative scale cannot be represented as DuckDB's DECIMALs, scale: -2, column index: 2, query: 'COLUMNS a INTEGER, b DECIMAL(10,-2)'
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

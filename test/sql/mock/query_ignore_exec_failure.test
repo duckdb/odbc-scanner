@@ -1,0 +1,38 @@
+# name: test/sql/mock/query_ignore_exec_failure.test
+# description: ignore_exec_failure turns a failed execution into an empty result
+# group: [mock_query_ignore_exec_failure]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query I
+FROM odbc_query(getvariable('conn'), $$COLUMNS a INTEGER; ROW 1; FAIL SQLExecute 'HY000' 1 'Failed'$$, ignore_exec_failure=TRUE)
+----
+
+query I
+FROM odbc_query(getvariable('conn'), $$COUNT 1; FAIL SQLExecute 'HY000' 1 'Failed'$$, ignore_exec_failure=TRUE)
+----
+
+query I
+FROM odbc_query(getvariable('conn'), $$COUNT 1$$, ignore_exec_failure=TRUE)
+----
+1
+
+# other failures are still errors
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a INTEGER; ROW 1; FAIL SQLPrepare 'HY000' 1 'Failed'$$, ignore_exec_failure=TRUE)
+----
+Binder Error: 'SQLPrepare' failed, query: 'COLUMNS a INTEGER; ROW 1; FAIL SQLPrepare 'HY000' 1 'Failed'', return: -1, diagnostics: 'HY000(1): Failed'
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a INTEGER; ROW 1; FAIL SQLFetch 'HY000' 1 'Failed'$$, ignore_exec_failure=TRUE)
+----
+Invalid Input Error: 'SQLFetch' failed, query: 'COLUMNS a INTEGER; ROW 1; FAIL SQLFetch 'HY000' 1 'Failed'', return: -1, diagnostics: 'HY000(1): Failed'
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

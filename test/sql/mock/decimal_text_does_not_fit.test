@@ -1,0 +1,102 @@
+# name: test/sql/mock/decimal_text_does_not_fit.test
+# description: text of decimals that the column type cannot represent
+# group: [mock_decimal_text_does_not_fit]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW '123.45'$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value has more digits than the column precision, value: '123.45', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW '123.45''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW '1.234'$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value has more fractional digits than the column scale, value: '1.234', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW '1.234''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(65,5); ROW 1e38$$)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(38,5) without changing it: value has more digits than the column precision, value: '1e38', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 38, scale: 5, source precision: 65, query: 'COLUMNS a DECIMAL(65,5); ROW 1e38'. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW 'NaN'$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value is not a finite decimal number, value: 'NaN', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW 'NaN''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW '-Infinity'$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value is not a finite decimal number, value: '-Infinity', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW '-Infinity''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW ''$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value is not a finite decimal number, value: '', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW '''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW '1.2.3'$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value is not a finite decimal number, value: '1.2.3', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW '1.2.3''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW '1,2,3'$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value is not a finite decimal number, value: '1,2,3', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW '1,2,3''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW '1.234,5'$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value is not a finite decimal number, value: '1.234,5', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW '1.234,5''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW '1 2'$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value is not a finite decimal number, value: '1 2', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW '1 2''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW '$5'$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value is not a finite decimal number, value: '$5', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW '$5''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+# exponents without digits, with other characters and of an absurd size
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW '1E'$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value is not a finite decimal number, value: '1E', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW '1E''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW '1E+x'$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value is not a finite decimal number, value: '1E+x', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW '1E+x''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW '1E100001'$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value is not a finite decimal number, value: '1E100001', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW '1E100001''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW 'E5'$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value is not a finite decimal number, value: 'E5', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW 'E5''. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+# the error shows at most 128 characters of the value
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW repeat('9', 129)$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value has more digits than the column precision, value: '99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999...', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW repeat('9', 129)'. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a DECIMAL(4,2); ROW repeat('9', 128)$$, decimal_columns_as_chars=TRUE)
+----
+Invalid Input Error: DECIMAL value fetched from the data source cannot be represented as DECIMAL(4,2) without changing it: value has more digits than the column precision, value: '99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999', column index: 1, column type: code: 3, concise type: 3, type name: 'DECIMAL', unsigned: 0, precision: 4, scale: 2, source precision: 4, query: 'COLUMNS a DECIMAL(4,2); ROW repeat('9', 128)'. Cast this column in the remote query to a DECIMAL type that DuckDB can hold, or to a character type to fetch it as VARCHAR.
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

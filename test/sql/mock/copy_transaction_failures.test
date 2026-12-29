@@ -1,0 +1,130 @@
+# name: test/sql/mock/copy_transaction_failures.test
+# description: failures of the transaction calls of a copy
+# group: [mock_copy_transaction_failures]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE CONNECTION AS FAIL SQLGetConnectAttr(SQL_ATTR_AUTOCOMMIT) CALL 1 'HY000' 1 'Unknown mode'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t')
+----
+Invalid Input Error: 'SQLGetConnectAttr' failed for SQL_ATTR_AUTOCOMMIT, return: -1, diagnostics: 'HY000(1): Unknown mode'
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE CONNECTION AS FAIL SQLSetConnectAttr(SQL_ATTR_AUTOCOMMIT) CALL 1 'HYC00' 1 'No transactions'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t')
+----
+Invalid Input Error: 'SQLSetConnectAttr' failed for SQL_ATTR_AUTOCOMMIT, return: -1, diagnostics: 'HYC00(1): No transactions'
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLExecute', 'SQLEndTran', 'SQLSetConnectAttr')
+----
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 0
+
+# after a failed final commit nothing is rolled back and autocommit stays off
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'UNDEFINE')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE CONNECTION AS FAIL SQLEndTran(SQL_COMMIT) CALL 1 '40001' 2 'Conflict'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t')
+----
+Invalid Input Error: 'SQLEndTran' failed for SQL_COMMIT, return: -1, diagnostics: '40001(2): Conflict'
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLEndTran', 'SQLSetConnectAttr')
+----
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 0
+SQLEndTran	SQL_COMMIT
+
+# a commit in between
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE CONNECTION AS FAIL SQLEndTran(SQL_COMMIT) CALL 1 '40001' 2 'Conflict'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT i AS a FROM range(3) r(i)', dest_table='t', batch_size=1, max_records_in_transaction=1)
+----
+Invalid Input Error: 'SQLEndTran' failed for SQL_COMMIT, return: -1, diagnostics: '40001(2): Conflict'
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLEndTran', 'SQLSetConnectAttr')
+----
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 0
+SQLEndTran	SQL_COMMIT
+SQLEndTran	SQL_ROLLBACK
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 1
+
+# the rollback fails as well
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'UNDEFINE')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE 'INSERT' AS FAIL SQLExecute '23505' 1 'Duplicate key'$$)
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE CONNECTION AS FAIL SQLEndTran(SQL_ROLLBACK) '08S01' 3 'Link down'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t')
+----
+Invalid Input Error: 'SQLExecute' failed, query: 'INSERT INTO t (
+"a"
+) VALUES
+(?)', return: -1, diagnostics: '23505(1): Duplicate key' (also, Rollback failed: 'SQLEndTran' failed for SQL_ROLLBACK, return: -1, diagnostics: '08S01(3): Link down')
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLEndTran', 'SQLSetConnectAttr')
+----
+SQLSetConnectAttr	SQL_ATTR_AUTOCOMMIT = 0
+SQLEndTran	SQL_ROLLBACK
+
+# restoring autocommit fails after the rollback
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'UNDEFINE')
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE 'INSERT' AS FAIL SQLExecute '23505' 1 'Duplicate key'$$)
+
+statement ok
+FROM odbc_query(getvariable('conn'), $$DEFINE CONNECTION AS FAIL SQLSetConnectAttr(SQL_ATTR_AUTOCOMMIT) CALL 2 'HY000' 4 'Stuck'$$)
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='t')
+----
+Invalid Input Error: 'SQLExecute' failed, query: 'INSERT INTO t (
+"a"
+) VALUES
+(?)', return: -1, diagnostics: '23505(1): Duplicate key' (also, SetTransactionMode failed: 'SQLSetConnectAttr' failed for SQL_ATTR_AUTOCOMMIT, return: -1, diagnostics: 'HY000(4): Stuck')
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

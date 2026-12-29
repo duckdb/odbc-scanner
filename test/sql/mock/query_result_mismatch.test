@@ -1,0 +1,45 @@
+# name: test/sql/mock/query_result_mismatch.test
+# description: the columns after execution differ from those after preparation
+# group: [mock_query_result_mismatch]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+# other types are accepted, the first ones are used
+
+query II
+SELECT a, typeof(a) FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER; EXECUTED a VARCHAR(10); ROW 12')
+----
+12	INTEGER
+
+statement error
+FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER; EXECUTED b INTEGER; ROW 1')
+----
+Invalid Input Error: Resulting columns from 'SQLPrepare' and 'SQLExecute' do not match, query: 'COLUMNS a INTEGER; EXECUTED b INTEGER; ROW 1', index: 0, expected name: 'a', actual name: 'b'
+
+statement error
+FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER, b INTEGER; EXECUTED a INTEGER, B INTEGER; ROW 1, 2')
+----
+Invalid Input Error: Resulting columns from 'SQLPrepare' and 'SQLExecute' do not match, query: 'COLUMNS a INTEGER, b INTEGER; EXECUTED a INTEGER, B INTEGER; ROW 1, 2', index: 1, expected name: 'b', actual name: 'B'
+
+statement error
+FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER; EXECUTED a INTEGER, b INTEGER; ROW 1')
+----
+Invalid Input Error: Resulting columns from 'SQLPrepare' and 'SQLExecute' do not match, query: 'COLUMNS a INTEGER; EXECUTED a INTEGER, b INTEGER; ROW 1',  expected count: 1, actual count: 2
+
+statement error
+FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER; EXECUTED NONE')
+----
+Invalid Input Error: Resulting columns from 'SQLPrepare' and 'SQLExecute' do not match, query: 'COLUMNS a INTEGER; EXECUTED NONE',  expected count: 1, actual count: 0
+
+statement error
+FROM odbc_query(getvariable('conn'), 'COUNT 1; EXECUTED a INTEGER')
+----
+Invalid Input Error: Resulting columns from 'SQLPrepare' and 'SQLExecute' do not match, query: 'COUNT 1; EXECUTED a INTEGER',  expected count: 0, actual count: 1
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

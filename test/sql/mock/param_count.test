@@ -1,0 +1,53 @@
+# name: test/sql/mock/param_count.test
+# description: the number of parameters has to match the markers
+# group: [mock_param_count]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement error
+FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?', params=row(1))
+----
+Binder Error: Incorrect number of parameters specified, query: 'BINDINGS ?, ?', expected: 2, actual: 1
+
+statement error
+FROM odbc_query(getvariable('conn'), 'BINDINGS ?', params=row(1, 2))
+----
+Binder Error: Incorrect number of parameters specified, query: 'BINDINGS ?', expected: 1, actual: 2
+
+statement error
+FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER; ROW 1', params=row(1))
+----
+Binder Error: Incorrect number of parameters specified, query: 'COLUMNS a INTEGER; ROW 1', expected: 0, actual: 1
+
+# without the argument nothing is bound and the driver complains
+
+statement error
+FROM odbc_query(getvariable('conn'), 'BINDINGS ?')
+----
+Invalid Input Error: 'SQLExecute' failed, query: 'BINDINGS ?', return: -1, diagnostics: '07002(0): [Mock] COUNT field incorrect, parameter 1 is not bound'
+
+statement error
+FROM odbc_query(getvariable('conn'), 'BINDINGS ?', params=NULL)
+----
+Binder Error: Cannot extract parameters from STRUCT: specified STRUCT is NULL
+
+statement error
+FROM odbc_query(getvariable('conn'), 'BINDINGS ?', params=5)
+----
+Binder Error: Cannot extract parameters from STRUCT: specified value is not STRUCT
+
+# a named STRUCT works too
+
+query I
+SELECT value FROM odbc_query(getvariable('conn'), 'BINDINGS ?, ?', params={'first': 1, 'second': 'b'})
+----
+1
+b
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

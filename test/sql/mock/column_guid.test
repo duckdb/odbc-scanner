@@ -1,0 +1,35 @@
+# name: test/sql/mock/column_guid.test
+# description: SQL_GUID columns, read by SQLGetData and through bound columns
+# group: [mock_column_guid]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query II
+SELECT a, typeof(a) FROM odbc_query(getvariable('conn'), $$COLUMNS a GUID; ROW g'00112233-4455-6677-8899-aabbccddeeff'; ROW g'ffeeddcc-bbaa-9988-7766-554433221100'; ROW NULL$$)
+----
+00112233-4455-6677-8899-aabbccddeeff	UUID
+ffeeddcc-bbaa-9988-7766-554433221100	UUID
+NULL	UUID
+
+query I
+SELECT a FROM odbc_query(getvariable('conn'), $$COLUMNS a GUID; ROW g'00112233-4455-6677-8899-aabbccddeeff'; ROW g'ffeeddcc-bbaa-9988-7766-554433221100'; ROW NULL$$,
+  enable_columns_binding=TRUE)
+----
+00112233-4455-6677-8899-aabbccddeeff
+ffeeddcc-bbaa-9988-7766-554433221100
+NULL
+
+# order and comparison with values of DuckDB
+
+query I
+SELECT a = '00112233-4455-6677-8899-aabbccddeeff'::UUID FROM odbc_query(getvariable('conn'), $$COLUMNS a GUID; ROW g'00112233-4455-6677-8899-aabbccddeeff'$$)
+----
+true
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

@@ -1,0 +1,64 @@
+# name: test/sql/mock/copy_insert_all.test
+# description: INSERT ALL as Oracle needs it
+# group: [mock_copy_insert_all]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=Oracle')
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), source_query='SELECT i::VARCHAR AS a, ''x'' AS b FROM range(5) r(i)', dest_table='t', batch_size=2)
+----
+true	5
+
+query III
+SELECT call, replace(detail, chr(10), '|'), parameters FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call IN ('SQLPrepare', 'SQLExecute')
+----
+SQLPrepare	INSERT ALL|INTO t ("a","b") VALUES (?,?)|INTO t ("a","b") VALUES (?,?)|SELECT 1 FROM dual	NULL
+SQLExecute	INSERT ALL|INTO t ("a","b") VALUES (?,?)|INTO t ("a","b") VALUES (?,?)|SELECT 1 FROM dual	'0', 'x', '1', 'x'
+SQLExecute	INSERT ALL|INTO t ("a","b") VALUES (?,?)|INTO t ("a","b") VALUES (?,?)|SELECT 1 FROM dual	'2', 'x', '3', 'x'
+SQLPrepare	INSERT INTO t (|"a",|"b"|) VALUES|(?,?)	NULL
+SQLExecute	INSERT INTO t (|"a",|"b"|) VALUES|(?,?)	'4', 'x'
+
+# another dummy table and none
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CLEAR JOURNAL')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT ''a'' AS a FROM range(2)', dest_table='t', dummy_table_name='sys.dummy')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT ''a'' AS a FROM range(2)', dest_table='t', dummy_table_name='')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT ''a'' AS a FROM range(2)', dest_table='t', use_insert_all=FALSE)
+
+query I
+SELECT replace(detail, chr(10), '|') FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLPrepare'
+----
+INSERT ALL|INTO t ("a") VALUES (?)|INTO t ("a") VALUES (?)|SELECT 1 FROM sys.dummy
+INSERT ALL|INTO t ("a") VALUES (?)|INTO t ("a") VALUES (?)|SELECT 1
+INSERT INTO t (|"a"|) VALUES|(?),|(?)
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+# for any other DBMS on request
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT ''a'' AS a FROM range(2)', dest_table='t', use_insert_all=TRUE)
+
+query I
+SELECT replace(detail, chr(10), '|') FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLPrepare'
+----
+INSERT ALL|INTO t ("a") VALUES (?)|INTO t ("a") VALUES (?)|SELECT 1
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

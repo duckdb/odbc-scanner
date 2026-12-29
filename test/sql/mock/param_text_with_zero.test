@@ -1,0 +1,26 @@
+# name: test/sql/mock/param_text_with_zero.test
+# description: text with a zero character ends there as a parameter of odbc_query, but not in odbc_copy
+# group: [mock_param_text_with_zero]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+query III
+SELECT column_size, indicator, value FROM odbc_query(getvariable('conn'), 'BINDINGS ?', params=row('ab' || chr(0) || 'cd'))
+----
+2	4	ab
+
+statement ok
+FROM odbc_copy(getvariable('conn'), source_query='SELECT ''ab'' || chr(0) || ''cd'' AS a', dest_table='t')
+
+query I
+SELECT replace(parameters, chr(0), '<zero>') FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLExecute' AND detail LIKE 'INSERT%'
+----
+'ab<zero>cd'
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
