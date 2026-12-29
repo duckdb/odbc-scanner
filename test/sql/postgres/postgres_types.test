@@ -1,0 +1,126 @@
+# name: test/sql/postgres/postgres_types.test
+# description: test for column types with PostgreSQL
+# group: [sql_postgres_types]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+require-env POSTGRES_AVAILABLE
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+statement ok
+CREATE TABLE types_sql AS SELECT '
+  SELECT * FROM (VALUES
+    (1, TRUE, 1::smallint, 2::bigint, 1.5::real, 1e300::float8, ''é😀''::text, ''v''::varchar(5), ''c''::char(5), ''\x0001ff''::bytea,
+      ''2020-02-29''::date, ''10:11:12.5''::time, ''2020-02-29 10:11:12.123456''::timestamp, ''6e0a6c5c-7d1f-4a3e-9d3e-0123456789ab''::uuid),
+    (2, FALSE, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+    (3, NULL, ''-32768'', -9223372036854775808, ''-inf'', ''nan'', '''', '''', '''', '''', ''0001-01-01'', ''00:00'', ''1969-12-31 23:59:59.999999'', ''00000000-0000-0000-0000-000000000000'')
+  ) t(id, b, i2, i8, f4, f8, t, v, c, y, d, tm, ts, u) ORDER BY id
+' AS sql
+
+statement ok
+SET VARIABLE types_sql = (SELECT sql FROM types_sql)
+
+foreach options enable_columns_binding=FALSE enable_columns_binding=TRUE
+
+query IIIIIIIIIIIIII
+FROM odbc_query(getvariable('conn'), getvariable('types_sql'), ${options})
+----
+1	1	1	2	1.5	1e+300	é😀	v	c    	\x00\x01\xFF	2020-02-29	10:11:12	2020-02-29 10:11:12.123456	6e0a6c5c-7d1f-4a3e-9d3e-0123456789ab
+2	0	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL
+3	NULL	-32768	-9223372036854775808	-inf	nan	(empty)	(empty)	(empty)	(empty)	0001-01-01	00:00:00	1969-12-31 23:59:59.999999	00000000-0000-0000-0000-000000000000
+
+endloop
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE FROM odbc_query(getvariable('conn'), getvariable('types_sql')))
+----
+id	INTEGER
+b	VARCHAR
+i2	SMALLINT
+i8	BIGINT
+f4	FLOAT
+f8	DOUBLE
+t	VARCHAR
+v	VARCHAR
+c	VARCHAR
+y	BLOB
+d	DATE
+tm	TIME
+ts	TIMESTAMP
+u	UUID
+
+# types without an ODBC counterpart are described as VARCHAR
+
+query IIIIIIIII
+FROM odbc_query(getvariable('conn'), '
+  SELECT ''{"a": 1}''::jsonb AS j, ''1 day''::interval AS iv, ARRAY[1, 2] AS ar, B''101'' AS bi, ''1.2.3.4''::inet AS ip,
+    int4range(1, 5) AS rg, ''10:11:12+02''::timetz AS tz, ''a''::name AS nm, NULL AS n
+')
+----
+{"a": 1}	1 day	{1,2}	101	1.2.3.4	[1,5)	10:11:12+02	a	NULL
+
+query II
+SELECT mo, typeof(oid) FROM odbc_query(getvariable('conn'), 'SELECT ''1.5''::money AS mo, 4294967295::oid AS oid')
+----
+1.5	UINTEGER
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ''1969-12-31 12:34:56''::timestamp AS a, ''2020-12-31 12:34:56.123456''::timestamp AS b', timestamp_columns_as_timestamp_ns=TRUE)
+----
+1969-12-31 12:34:56	2020-12-31 12:34:56.123456
+
+# before 1970 the fraction is subtracted from the whole seconds
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ''1969-12-31 12:34:56.123456''::timestamp', timestamp_columns_as_timestamp_ns=TRUE)
+----
+1969-12-31 12:34:55.876544
+
+# text and binary data longer than the fetch buffers, that are 4096 UTF-16 code units and 8192 bytes
+
+query II
+SELECT n, a = repeat('a', n) FROM odbc_query(getvariable('conn'), 'SELECT n, repeat(''a'', n) AS a FROM (VALUES (4095), (4096), (4097), (8191), (8192), (5000000)) t(n) ORDER BY n')
+----
+4095	true
+4096	true
+4097	true
+8191	true
+8192	true
+5000000	true
+
+query II
+SELECT p, a = repeat('x', p) || repeat('😀', 5000) FROM odbc_query(getvariable('conn'), 'SELECT p, repeat(''x'', p) || repeat(''😀'', 5000) AS a FROM (VALUES (0), (1)) t(p) ORDER BY p')
+----
+0	true
+1	true
+
+query II
+SELECT n, a = repeat('\x00'::BLOB, n) FROM odbc_query(getvariable('conn'), 'SELECT n, decode(repeat(''00'', n), ''hex'') AS a FROM (VALUES (8191), (8192), (8193), (100001)) t(n) ORDER BY n')
+----
+8191	true
+8192	true
+8193	true
+100001	true
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT repeat(''a'', 10000)', var_len_data_single_part=TRUE)
+----
+'SQLGetData' single part for VARCHAR failed due to inconsistent part length reported by the driver, column index: 1
+
+# DECIMAL options
+
+foreach options decimal_columns_precision_through_ard=TRUE enable_columns_binding=TRUE decimal_columns_as_ard_type=FALSE
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT 1.25::numeric(9,2) AS a, NULL::numeric(9,2) AS b', decimal_columns_as_chars=FALSE, ${options})
+----
+1.25	NULL
+
+endloop
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

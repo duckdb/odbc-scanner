@@ -1,0 +1,46 @@
+# name: test/sql/duckdb/type_boolean.test
+# description: test for DuckDB BOOLEAN type
+# group: [duckdb_type_boolean]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+# the driver describes BOOLEAN columns as VARCHAR
+
+query III
+FROM odbc_query(getvariable('conn'), 'SELECT TRUE, FALSE, NULL::BOOLEAN')
+----
+true	false	NULL
+
+query I
+SELECT column_type FROM (
+  DESCRIBE FROM odbc_query(getvariable('conn'), 'SELECT TRUE')
+)
+----
+VARCHAR
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ?::BOOLEAN', params=row(NULL::BOOLEAN))
+----
+NULL
+
+# integers are accepted for BOOLEAN parameters
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ?::BOOLEAN, ?::BOOLEAN', params=row(1, 0))
+----
+true	false
+
+# the driver does not support SQL_C_BIT parameters
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT ?::BOOLEAN', params=row(TRUE))
+----
+Invalid Input Error: 'SQLExecute' failed, query: 'SELECT ?::BOOLEAN'
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

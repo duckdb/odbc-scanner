@@ -1,0 +1,163 @@
+# name: test/sql/duckdb/copy_source.test
+# description: test for source options of odbc_copy()
+# group: [duckdb_copy_source]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CREATE TABLE duckdb_copy_source(a INTEGER, b VARCHAR)')
+
+# several queries in a single string
+
+query III
+SELECT completed, rows_processed, table_ddl FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_source',
+  source_query=' CREATE TABLE s(a INTEGER, b VARCHAR); INSERT INTO s VALUES (1, ''x''), (2, NULL); FROM s ')
+----
+true	2	NULL
+
+# list of queries
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_source', source_queries=[
+  'CREATE TABLE s(a INTEGER)', 'INSERT INTO s SELECT unnest([10, 20])', 'SELECT a + 1 AS a, ''y'' || a AS b FROM s'
+])
+----
+true	2
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT a, b FROM duckdb_copy_source ORDER BY a')
+----
+1	x
+2	NULL
+11	y10
+21	y20
+
+# columns are matched by name
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_source', source_query='SELECT ''z'' AS b, 100 AS a')
+----
+true	1
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT a, b FROM duckdb_copy_source WHERE b = ''z''')
+----
+100	z
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_copy_source')
+
+# file
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_source', create_table=TRUE,
+  source_file=' resources/data/nl_stations_short.csv ',
+  column_types=MAP {'DUCKDB_TYPE_BIGINT': 'BIGINT', 'DUCKDB_TYPE_VARCHAR': 'VARCHAR', 'DUCKDB_TYPE_DOUBLE': 'DOUBLE'})
+----
+true	3
+
+query IIII
+FROM odbc_query(getvariable('conn'), 'SELECT id, code, name_long, geo_lng FROM duckdb_copy_source ORDER BY id')
+----
+227	HDE	't Harde	5.893611
+266	HT	's-Hertogenbosch	5.29362
+269	HTO	's-Hertogenbosch Oost	5.3183331489563
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_copy_source')
+
+# file with a quote in its name
+
+statement ok
+COPY (SELECT 42 AS a) TO '{TEST_DIR}/it''s.csv'
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_source', create_table=TRUE,
+  source_file='{TEST_DIR}/it''s.csv', column_types=MAP {'DUCKDB_TYPE_BIGINT': 'BIGINT'})
+----
+true	1
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_copy_source')
+
+# database file
+
+statement ok
+ATTACH '{TEST_DIR}/copy_source.db' AS copy_source
+
+statement ok
+CREATE TABLE copy_source.t AS SELECT i::INTEGER AS a FROM range(5) t(i)
+
+statement ok
+DETACH copy_source
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_source', create_table=TRUE,
+  source_conn_string=' {TEST_DIR}/copy_source.db ', source_query='FROM t')
+----
+true	5
+
+# the source is a new database, not the calling one
+
+statement ok
+CREATE TABLE local_table AS SELECT 1 AS a
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_source', source_query='FROM local_table')
+----
+Table with name local_table does not exist!
+
+# source_limit splits the source query, every query returns whole chunks here
+
+query II
+SELECT rows_processed, completed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_source', source_query='SELECT i::INTEGER AS a FROM range(4095) t(i)', source_limit=2048)
+----
+2048	false
+4095	true
+
+query II
+SELECT rows_processed, completed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_source', source_query='SELECT i::INTEGER AS a FROM range(4096) t(i)', source_limit=2048)
+----
+2048	false
+4096	true
+
+query II
+SELECT rows_processed, completed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_source', source_query='SELECT i::INTEGER AS a FROM range(4097) t(i)', source_limit=2048)
+----
+2048	false
+4096	false
+4097	true
+
+query II
+SELECT rows_processed, completed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_source', source_query='SELECT i::INTEGER AS a FROM range(9000) t(i)', source_limit=4096)
+----
+2048	false
+4096	false
+6144	false
+8192	false
+9000	true
+
+# chunks of 683, 683 and 682 rows: the copy stops after the first query, as three times 682 is less than the limit
+
+query II
+SELECT max(rows_processed), bool_or(completed) FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_source',
+  source_query='SELECT i::INTEGER AS a FROM range(100000) t(i) WHERE i % 3 = 0', source_limit=2048)
+----
+2048	true
+
+query II
+SELECT max(rows_processed), bool_or(completed) FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_source',
+  source_query='SELECT i::INTEGER AS a FROM range(100000) t(i) WHERE i % 3 = 0')
+----
+33334	true
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_copy_source')
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

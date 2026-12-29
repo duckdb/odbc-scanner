@@ -1,0 +1,87 @@
+# name: test/sql/duckdb/type_null.test
+# description: test for NULL values of all types as columns and as parameters
+# group: [duckdb_type_null]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+statement ok
+CREATE MACRO typed_nulls_sql() AS '
+  SELECT NULL AS c0, NULL::BOOLEAN AS c1, NULL::TINYINT AS c2, NULL::UTINYINT AS c3, NULL::SMALLINT AS c4,
+    NULL::USMALLINT AS c5, NULL::INTEGER AS c6, NULL::UINTEGER AS c7, NULL::BIGINT AS c8, NULL::UBIGINT AS c9,
+    NULL::FLOAT AS c10, NULL::DOUBLE AS c11, NULL::DECIMAL(4,1) AS c12, NULL::DECIMAL(9,1) AS c13,
+    NULL::DECIMAL(18,1) AS c14, NULL::DECIMAL(38,1) AS c15, NULL::VARCHAR AS c16, NULL::BLOB AS c17,
+    NULL::UUID AS c18, NULL::DATE AS c19, NULL::TIME AS c20, NULL::TIMESTAMP AS c21, NULL::TIMESTAMPTZ AS c22
+'
+
+query I
+SELECT len(regexp_extract_all(t::VARCHAR, ': NULL')) FROM odbc_query(getvariable('conn'), typed_nulls_sql()) t
+----
+23
+
+# columns are bound to buffers
+
+query I
+SELECT len(regexp_extract_all(t::VARCHAR, ': NULL')) FROM odbc_query(getvariable('conn'), typed_nulls_sql(), enable_columns_binding=TRUE) t
+----
+23
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT NULL::DECIMAL(9,1)', decimal_columns_as_chars=TRUE)
+----
+NULL
+
+# NULL and not NULL values of the same column
+
+query IIII
+FROM odbc_query(getvariable('conn'), '
+  SELECT i::INTEGER, CASE WHEN i % 2 = 0 THEN i END::INTEGER, CASE WHEN i % 2 = 1 THEN ''v'' || i END, CASE WHEN i % 3 = 0 THEN i END::DECIMAL(9,1)
+  FROM range(5) t(i) ORDER BY i
+', enable_columns_binding=TRUE)
+----
+0	0	NULL	0.0
+1	NULL	v1	NULL
+2	2	NULL	NULL
+3	NULL	v3	3.0
+4	4	NULL	NULL
+
+query IIIIIIIIIIII
+FROM odbc_query(getvariable('conn'), '
+  SELECT ?::BOOLEAN, ?::TINYINT, ?::UBIGINT, ?::FLOAT, ?::DOUBLE, ?::DECIMAL(38,1), ?::VARCHAR, ?::BLOB, ?::UUID, ?::DATE, ?::TIME, ?::TIMESTAMP
+', params=row(
+  NULL::BOOLEAN, NULL::TINYINT, NULL::UBIGINT, NULL::FLOAT, NULL::DOUBLE, NULL::DECIMAL(38,1), NULL::VARCHAR, NULL::BLOB, NULL::UUID, NULL::DATE, NULL::TIME, NULL::TIMESTAMP
+))
+----
+NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL
+
+# the type of NULL parameters is not checked
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ?::INTEGER', params=row(NULL::INTEGER[]))
+----
+NULL
+
+# value and NULL in the same prepared statement
+
+statement ok
+PREPARE null_params AS FROM odbc_query(getvariable('conn'), 'SELECT ?::INTEGER, ?::VARCHAR', params=row(?::INTEGER, ?::VARCHAR))
+
+query II
+EXECUTE null_params(42, NULL)
+----
+42	NULL
+
+query II
+EXECUTE null_params(NULL, 'foo')
+----
+NULL	foo
+
+statement ok
+DEALLOCATE null_params
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

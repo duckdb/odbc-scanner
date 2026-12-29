@@ -1,0 +1,106 @@
+# name: test/sql/duckdb/params_types.test
+# description: test for types and validation of the 'params' argument of odbc_query() function
+# group: [duckdb_params_types]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+query IIIIIIII
+FROM odbc_query(getvariable('conn'), 'SELECT ?::TINYINT, ?::UTINYINT, ?::SMALLINT, ?::USMALLINT, ?::INTEGER, ?::UINTEGER, ?::BIGINT, ?::UBIGINT',
+  params=row((-128)::TINYINT, 255::UTINYINT, (-32768)::SMALLINT, 65535::USMALLINT, (-2147483648)::INTEGER, 4294967295::UINTEGER, (-9223372036854775808)::BIGINT, 18446744073709551615::UBIGINT))
+----
+-128	255	-32768	65535	-2147483648	4294967295	-9223372036854775808	18446744073709551615
+
+query IIII
+FROM odbc_query(getvariable('conn'), 'SELECT ?::FLOAT, ?::DOUBLE, ?::DOUBLE, ?::DOUBLE',
+  params=row(-1.5::FLOAT, 1.7976931348623157e308::DOUBLE, 'inf'::DOUBLE, 5e-324::DOUBLE))
+----
+-1.5	1.7976931348623157e+308	inf	5e-324
+
+query IIII
+FROM odbc_query(getvariable('conn'), 'SELECT ?::DATE, ?::DATE, ?::DATE, ?::TIME',
+  params=row('9999-12-31'::DATE, '0001-01-01'::DATE, '0044-03-15 (BC)'::DATE, '24:00:00'::TIME))
+----
+9999-12-31	0001-01-01	0044-03-15 (BC)	24:00:00
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ?::DECIMAL(38,3)', params=row('-12345678901234567890123456789012345.123'::DECIMAL(38,3)), decimal_params_as_chars=TRUE)
+----
+-12345678901234567890123456789012345.123
+
+# decimal_params_as_chars takes precedence over integral_params_as_decimals
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ?::INTEGER', params=row(42), decimal_params_as_chars=TRUE, integral_params_as_decimals=TRUE)
+----
+42
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ?::INTEGER', params=row(42), reset_stmt_before_execute=TRUE)
+----
+42
+
+# field names are ignored
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ?::INTEGER, ?::INTEGER', params={'b': 1, 'a': 2})
+----
+1	2
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT 42', params=NULL::VARCHAR)
+----
+42
+
+# the number of parameters is not checked when 'params' are not specified
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT ?::INTEGER')
+----
+Invalid Input Error: 'SQLExecute' failed, query: 'SELECT ?::INTEGER'
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT 42', params=row(1))
+----
+Binder Error: Incorrect number of parameters specified, query: 'SELECT 42', expected: 0, actual: 1
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT ?::INTEGER, ?::INTEGER', params=row(1))
+----
+Binder Error: Incorrect number of parameters specified, query: 'SELECT ?::INTEGER, ?::INTEGER', expected: 2, actual: 1
+
+# unsupported types
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT ?::HUGEINT', params=row(1::HUGEINT))
+----
+Binder Error: Cannot extract parameters from STRUCT value: specified type is not supported, ID: 50, index: 0
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT ?::INTEGER, ?::VARCHAR', params=row(1, [1]))
+----
+Binder Error: Cannot extract parameters from STRUCT value: specified type is not supported, ID: 101, index: 1
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT ?::INTERVAL', params=row(INTERVAL 1 DAY))
+----
+Binder Error: Cannot extract parameters from STRUCT value: specified type is not supported, ID: 27, index: 0
+
+# the type of an untyped parameter is only known after the execution
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT ?', params=row(42))
+----
+Resulting columns from 'SQLPrepare' and 'SQLExecute' do not match, query: 'SELECT ?',  expected count: 0, actual count: 1
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT 42')
+----
+42
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

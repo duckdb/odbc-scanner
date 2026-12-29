@@ -1,0 +1,60 @@
+# name: test/sql/duckdb/type_blob_long.test
+# description: test for empty, long and binary BLOB values
+# group: [duckdb_type_blob_long]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ''''::BLOB, ''\x00\x01\x7F\x80\xFF''::BLOB')
+----
+(empty)	\x00\x01\x7F\x80\xFF
+
+# lengths around the size of the fetch buffer, that is 8192 bytes
+
+query II
+SELECT n, a = repeat('\x00'::BLOB, n) FROM odbc_query(getvariable('conn'), '
+  SELECT n, repeat(''\x00''::BLOB, n) AS a FROM (VALUES (8191), (8192), (8193), (16384), (16385)) t(n) ORDER BY n
+')
+----
+8191	true
+8192	true
+8193	true
+16384	true
+16385	true
+
+query I
+SELECT a = repeat('\x00\x01\xFF'::BLOB, 100001) FROM odbc_query(getvariable('conn'), 'SELECT repeat(''\x00\x01\xFF''::BLOB, 100001) AS a')
+----
+true
+
+query I
+SELECT a = repeat('\x00\x01\xFF'::BLOB, 100001) FROM odbc_query(getvariable('conn'), 'SELECT ?::BLOB AS a', params=row(repeat('\x00\x01\xFF'::BLOB, 100001)))
+----
+true
+
+# empty BLOB parameter is passed as NULL pointer, the driver reads it as NULL
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ?::BLOB', params=row(''::BLOB))
+----
+NULL
+
+# parameter is bound as SQL_LONGVARBINARY
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ?::BLOB', params=row('foo'::BLOB), var_len_params_long_threshold_bytes=1)
+----
+foo
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT repeat(''a''::BLOB, 10000)', var_len_data_single_part=TRUE)
+----
+'SQLGetData' single part for VARBIANRY failed due to inconsistent part length reported by the driver, column index: 1
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

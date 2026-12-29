@@ -1,0 +1,44 @@
+# name: test/sql/duckdb/type_uuid.test
+# description: test for DuckDB UUID type
+# group: [duckdb_type_uuid]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+# the driver describes UUID columns as VARCHAR
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ''6e0a6c5c-7d1f-4a3e-9d3e-0123456789ab''::UUID, NULL::UUID')
+----
+6e0a6c5c-7d1f-4a3e-9d3e-0123456789ab	NULL
+
+query I
+SELECT column_type FROM (
+  DESCRIBE FROM odbc_query(getvariable('conn'), 'SELECT ''6e0a6c5c-7d1f-4a3e-9d3e-0123456789ab''::UUID')
+)
+----
+VARCHAR
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ?::UUID', params=row('6e0a6c5c-7d1f-4a3e-9d3e-0123456789ab'))
+----
+6e0a6c5c-7d1f-4a3e-9d3e-0123456789ab
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ?::UUID', params=row(NULL::UUID))
+----
+NULL
+
+# the driver does not support SQL_C_GUID parameters
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT ?::UUID', params=row('6e0a6c5c-7d1f-4a3e-9d3e-0123456789ab'::UUID))
+----
+Invalid Input Error: 'SQLExecute' failed, query: 'SELECT ?::UUID'
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

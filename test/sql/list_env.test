@@ -9,3 +9,33 @@ FROM odbc_list_drivers()
 
 statement ok
 FROM odbc_list_data_sources()
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE FROM odbc_list_drivers())
+----
+description	VARCHAR
+attributes	MAP(VARCHAR, VARCHAR)
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE FROM odbc_list_data_sources())
+----
+name	VARCHAR
+description	VARCHAR
+type	VARCHAR
+
+query I
+SELECT count(*) FROM odbc_list_drivers() WHERE description IS NULL OR description = '' OR attributes IS NULL
+----
+0
+
+query I
+SELECT count(*) FROM odbc_list_data_sources() WHERE name IS NULL OR name = '' OR type NOT IN ('USER', 'SYSTEM')
+----
+0
+
+# results do not depend on the previous call
+
+query I
+SELECT count(*) FROM (FROM odbc_list_drivers() EXCEPT ALL FROM odbc_list_drivers())
+----
+0

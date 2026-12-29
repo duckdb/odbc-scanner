@@ -1,0 +1,160 @@
+# name: test/sql/mysql/mysql_transactions.test
+# description: test for transactions with MySQL
+# group: [sql_mysql_transactions]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+require-env MYSQL_AVAILABLE
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+statement ok
+SET VARIABLE conn2 = odbc_connect('${ODBC_CONN_STRING}')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CREATE DATABASE IF NOT EXISTS duckdb_test_transactions')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE IF EXISTS duckdb_test_transactions.t')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CREATE TABLE duckdb_test_transactions.t(a INTEGER)')
+
+# auto-commit is enabled by default
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_transactions.t VALUES (1)')
+
+query I
+FROM odbc_query(getvariable('conn2'), 'SELECT a FROM duckdb_test_transactions.t')
+----
+1
+
+# rollback
+
+query I
+SELECT odbc_begin_transaction(getvariable('conn'))
+----
+NULL
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_transactions.t VALUES (2)')
+
+query I
+FROM odbc_query(getvariable('conn2'), 'SELECT a FROM duckdb_test_transactions.t')
+----
+1
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT a FROM duckdb_test_transactions.t ORDER BY a')
+----
+1
+2
+
+query I
+SELECT odbc_rollback(getvariable('conn'))
+----
+NULL
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT a FROM duckdb_test_transactions.t')
+----
+1
+
+# auto-commit stays disabled after the rollback and after the commit
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_transactions.t VALUES (3)')
+
+query I
+FROM odbc_query(getvariable('conn2'), 'SELECT a FROM duckdb_test_transactions.t')
+----
+1
+
+query I
+SELECT odbc_commit(getvariable('conn'))
+----
+NULL
+
+query I
+FROM odbc_query(getvariable('conn2'), 'SELECT a FROM duckdb_test_transactions.t ORDER BY a')
+----
+1
+3
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_transactions.t VALUES (4)')
+
+statement ok
+SELECT odbc_rollback(getvariable('conn'))
+
+query I
+FROM odbc_query(getvariable('conn2'), 'SELECT a FROM duckdb_test_transactions.t ORDER BY a')
+----
+1
+3
+
+# odbc_copy() commits the open transaction
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_transactions.t VALUES (5)')
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_test_transactions.t', source_query='SELECT 6::INTEGER AS a', column_quotes='')
+----
+true	1
+
+statement ok
+SELECT odbc_rollback(getvariable('conn'))
+
+query I
+FROM odbc_query(getvariable('conn2'), 'SELECT a FROM duckdb_test_transactions.t ORDER BY a')
+----
+1
+3
+5
+6
+
+# transaction is rolled back when its connection is closed
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_transactions.t VALUES (7)')
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+query I
+FROM odbc_query(getvariable('conn2'), 'SELECT a FROM duckdb_test_transactions.t ORDER BY a')
+----
+1
+3
+5
+6
+
+# auto-commit disabled by the connection attribute SQL_ATTR_AUTOCOMMIT
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}', MAP {102: 0})
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_transactions.t VALUES (8)')
+
+query I
+FROM odbc_query(getvariable('conn2'), 'SELECT count(*) FROM duckdb_test_transactions.t')
+----
+4
+
+statement ok
+SELECT odbc_rollback(getvariable('conn'))
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+statement ok
+FROM odbc_query(getvariable('conn2'), 'DROP DATABASE duckdb_test_transactions')
+
+statement ok
+SELECT odbc_close(getvariable('conn2'))

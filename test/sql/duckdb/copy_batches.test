@@ -1,0 +1,134 @@
+# name: test/sql/duckdb/copy_batches.test
+# description: test for batch sizes and insert options of odbc_copy()
+# group: [duckdb_copy_batches]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CREATE TABLE duckdb_copy_batches(a INTEGER, b VARCHAR)')
+
+foreach batch_size 1 2 16 512 2048
+
+# row counts that leave a tail after the last batch and cross the border of a chunk
+
+foreach rows 1 15 16 17 2048 2049 5000
+
+query I
+SELECT max(rows_processed) = ${rows} FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_batches', batch_size=${batch_size},
+  source_query='SELECT i::INTEGER AS a, ''v'' || i AS b FROM range(${rows}) t(i)')
+----
+true
+
+query I
+SELECT c = ${rows} AND d = ${rows} AND s = ${rows} * (${rows} - 1) // 2 AND e = 1 FROM odbc_query(getvariable('conn'), '
+  SELECT count(*) AS c, count(DISTINCT a) AS d, sum(a)::BIGINT AS s, bool_and(b = ''v'' || a)::INTEGER AS e FROM duckdb_copy_batches
+')
+----
+true
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'TRUNCATE duckdb_copy_batches')
+
+endloop
+
+endloop
+
+# one row for every source chunk, 'completed' is set in the last one
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_batches', batch_size=1024,
+  source_query='SELECT i::INTEGER AS a FROM range(5000) t(i)')
+----
+false	2048
+false	4096
+true	5000
+
+query I
+SELECT bool_and(elapsed_seconds >= 0) FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_batches', source_query='SELECT 1 AS a')
+----
+true
+
+# generated queries
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_batches', use_insert_union=TRUE, batch_size=4,
+  column_types=MAP {'DUCKDB_TYPE_VARCHAR': 'VARCHAR'}, source_query='SELECT i::INTEGER AS a, ''u'' || i AS b FROM range(10) t(i)')
+----
+true	10
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_batches', use_insert_union=TRUE, batch_size=4,
+  dummy_table_name='(SELECT 1) d', column_types=MAP {'DUCKDB_TYPE_VARCHAR': 'VARCHAR'}, source_query='SELECT i::INTEGER AS a, ''u'' || i AS b FROM range(10, 20) t(i)')
+----
+true	10
+
+query III
+FROM odbc_query(getvariable('conn'), 'SELECT count(*), min(a), max(a) FROM duckdb_copy_batches WHERE b = ''u'' || a')
+----
+20	0	19
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_batches', use_insert_union=TRUE, batch_size=2, source_query='SELECT ''a'' AS b FROM range(2)')
+----
+'odbc_copy' error: column type not recognized, id: 25, name: 'DUCKDB_TYPE_VARCHAR'
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_batches', use_insert_all=TRUE, dummy_table_name='foo', batch_size=2,
+  source_query='SELECT i::INTEGER AS a, 1 AS b FROM range(2) t(i)')
+----
+'SQLPrepare' failed, query: 'INSERT ALL
+INTO duckdb_copy_batches ("a","b") VALUES (?,?)
+INTO duckdb_copy_batches ("a","b") VALUES (?,?)
+SELECT 1 FROM foo'
+
+# single row is inserted with a common INSERT
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_batches', use_insert_all=TRUE, source_query='SELECT -1 AS a')
+----
+true	1
+
+# queries specified by user
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), batch_size=1,
+  dest_query='INSERT INTO duckdb_copy_batches SELECT -?::INTEGER, ''q'' || ?::VARCHAR', source_query='SELECT i::INTEGER AS a, i::VARCHAR AS b FROM range(100, 103) t(i)')
+----
+true	3
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), batch_size=2,
+  dest_query='INSERT INTO duckdb_copy_batches VALUES (?, ?), (?, ?)', dest_query_single='INSERT INTO duckdb_copy_batches VALUES (?, ''single'' || ?::VARCHAR)',
+  source_query='SELECT i::INTEGER AS a, ''q'' AS b FROM range(-205, -200) t(i)')
+----
+true	5
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT a, b FROM duckdb_copy_batches WHERE a < -1 ORDER BY a')
+----
+-205	q
+-204	q
+-203	q
+-202	q
+-201	singleq
+-102	q102
+-101	q101
+-100	q100
+
+# tail is shorter than the batch and there is no query for single rows
+
+statement error
+FROM odbc_copy(getvariable('conn'), batch_size=2, dest_query='INSERT INTO duckdb_copy_batches VALUES (?, ?), (?, ?)', source_query='SELECT i::INTEGER AS a, ''q'' AS b FROM range(3) t(i)')
+----
+'SQLExecute' failed, query: 'INSERT INTO duckdb_copy_batches VALUES (?, ?), (?, ?)'
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_copy_batches')
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
