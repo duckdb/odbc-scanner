@@ -7,7 +7,7 @@ use crate::{
 
 pub struct Cursor {
     pub columns: Vec<Column>,
-    pub rows: Vec<Rows>,
+    rows: Vec<Rows>,
     pub parts: Parts,
     /// The current row from 1, 0 before the first.
     pub row: u64,
@@ -16,8 +16,8 @@ pub struct Cursor {
 
 /// The progress of reading one column in parts.
 pub struct Reading {
-    pub column: SQLUSMALLINT,
-    pub c_type: SQLSMALLINT,
+    column: SQLUSMALLINT,
+    c_type: SQLSMALLINT,
     pub offset: usize,
     pub finished: bool,
 }

@@ -96,7 +96,6 @@ fn insert_union(options: &CopyOptions, columns: &[SourceColumn], names: &[String
     ))
 }
 
-/// The parameters for a row.
 fn parameters(count: usize) -> String {
     format!("({})", vec!["?"; count].join(","))
 }

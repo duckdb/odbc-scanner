@@ -45,7 +45,7 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What every object behind an ODBC handle starts with.
 #[repr(C)]
 pub struct Header {
-    /// Tells the type of the object, 0 once it is freed.
+    /// Tells the type of the object, 0 once it is freed. First, since it is read before the type is known.
     tag: AtomicU32,
     diagnostics: Mutex<Vec<Diagnostic>>,
 }

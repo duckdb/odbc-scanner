@@ -71,8 +71,13 @@ impl CopyOptions {
 
         let table = text("dest_table")?.unwrap_or_default();
         let batch_query = text("dest_query")?.unwrap_or_default();
+        check_destination(&table, &batch_query)?;
         let create_table = flag("create_table", false)?;
-        check_destination(&table, &batch_query, create_table)?;
+        if create_table && table.is_empty() {
+            return Err(Error::invalid_input(
+                "'odbc_copy' error: when 'create_table=TRUE' the 'dest_table' option must be specified",
+            ));
+        }
 
         let options = Self {
             source,
@@ -107,11 +112,10 @@ impl CopyOptions {
     }
 }
 
-fn check_destination(table: &str, query: &str, create_table: bool) -> Result<()> {
+fn check_destination(table: &str, query: &str) -> Result<()> {
     let problem = match (table.is_empty(), query.is_empty()) {
         (true, true) => "either 'dest_table' or `dest_query` option must be specicifed",
         (false, false) => "'dest_table' and `dest_query` options cannot be both specified in the same call",
-        (true, false) if create_table => "when 'create_table=TRUE' the 'dest_table' option must be specified",
         _ => return Ok(()),
     };
     Err(Error::invalid_input(format!("'odbc_copy' error: {problem}")))

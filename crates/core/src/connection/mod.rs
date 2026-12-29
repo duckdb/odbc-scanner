@@ -15,7 +15,7 @@ use duckdb_neo::{Error, Result, connection::Context};
 use odbc_defs::*;
 
 pub use self::{
-    argument::ConnectionArgument,
+    argument::{ConnectionArgument, null_connection},
     lease::{Cancellable, Lease, ScanLease, cancel_running},
 };
 use self::{credentials::mask_credentials, handle::ConnectionHandle};

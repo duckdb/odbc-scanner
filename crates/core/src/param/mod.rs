@@ -46,7 +46,7 @@ pub struct ParamSet {
 }
 
 impl ParamSet {
-    pub fn new(values: impl IntoIterator<Item = ParamValue>) -> Self {
+    fn new(values: impl IntoIterator<Item = ParamValue>) -> Self {
         Self {
             slots: values.into_iter().map(Slot::new).collect(),
             bound: Vec::new(),

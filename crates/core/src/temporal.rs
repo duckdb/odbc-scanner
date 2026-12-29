@@ -80,7 +80,7 @@ impl Time {
         }
     }
 
-    pub fn to_micros(self) -> i64 {
+    fn to_micros(self) -> i64 {
         i64::from(self.hour) * MICROS_PER_HOUR
             + i64::from(self.minute) * MICROS_PER_MINUTE
             + i64::from(self.second) * MICROS_PER_SECOND
@@ -96,7 +96,7 @@ impl Timestamp {
         }
     }
 
-    pub fn to_micros(self) -> i64 {
+    fn to_micros(self) -> i64 {
         i64::from(self.date.to_days()) * MICROS_PER_DAY + self.time.to_micros()
     }
 }

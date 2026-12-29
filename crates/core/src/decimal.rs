@@ -12,7 +12,7 @@ const MAX_I64_DIGITS: usize = 18;
 /// A decimal number as it came from a data source, of any size.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Number {
-    pub negative: bool,
+    negative: bool,
     digits: String,
     /// The number of `digits` after the decimal point.
     scale: usize,

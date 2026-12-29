@@ -146,13 +146,13 @@ impl TableFunctionCallbacks for Copy {
                     let progress = copier.copy_chunk(connection, bound)?;
                     Ok((copier, progress))
                 };
-                let (copier, progress) = transaction.guard(connection, start())?;
+                let (copier, progress) = transaction.roll_back_on_error(connection, start())?;
                 progress.write(output)?;
                 ScanState::after(copier, &progress)
             }
             ScanState::Copying(mut copier) => {
                 let progress = copier.copy_chunk(connection, bound);
-                let progress = copier.transaction().guard(connection, progress)?;
+                let progress = copier.transaction().roll_back_on_error(connection, progress)?;
                 progress.write(output)?;
                 ScanState::after(copier, &progress)
             }

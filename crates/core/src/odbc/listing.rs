@@ -3,7 +3,7 @@ use std::{iter, ptr::null_mut};
 use duckdb_neo::Result;
 use odbc_defs::*;
 
-use super::Environment;
+use super::{DriverManager, Environment};
 
 /// How often [`Environment::list`] reads a list that keeps changing.
 pub const LISTING_ATTEMPTS: usize = 4;
@@ -84,16 +84,15 @@ impl Environment {
     fn list_lengths(&self, list: List, first: SQLUSMALLINT) -> Result<Vec<[usize; 2]>> {
         let mut lengths = Vec::new();
         for direction in directions(first) {
-            let mut texts = [Text::measure(), Text::measure()];
-            let ret = self.read_entry(list, direction, &mut texts);
+            let (ret, texts) = self.read_entry(list, direction, [Text::measure(), Text::measure()]);
             if ret == SQL_NO_DATA {
                 break;
             }
 
-            let [Ok(first), Ok(second)] = texts.map(|text| usize::try_from(text.length)) else {
+            let [Ok(first_length), Ok(second_length)] = texts.map(|text| usize::try_from(text.length)) else {
                 return Err(self.error(format!("'{}' length failed", list.function()), ret));
             };
-            lengths.push([first, second]);
+            lengths.push([first_length, second_length]);
         }
         Ok(lengths)
     }
@@ -107,8 +106,7 @@ impl Environment {
     ) -> Result<Option<Vec<(String, String)>>> {
         let mut entries = Vec::with_capacity(lengths.len());
         for (direction, lengths) in directions(first).zip(lengths) {
-            let mut texts = lengths.map(Text::with_length);
-            let ret = self.read_entry(list, direction, &mut texts);
+            let (ret, texts) = self.read_entry(list, direction, lengths.map(Text::with_length));
             if ret == SQL_NO_DATA {
                 return Ok(None);
             }
@@ -116,42 +114,35 @@ impl Environment {
                 return Err(self.error(format!("'{}' failed", list.function()), ret));
             }
 
-            let [Some(first), Some(second)] = texts.map(|text| text.complete()) else {
+            let [Some(first_text), Some(second_text)] = texts.map(|text| text.complete()) else {
                 return Ok(None);
             };
-            entries.push((first, second));
+            entries.push((first_text, second_text));
         }
         Ok(Some(entries))
     }
 
-    fn read_entry(&self, list: List, direction: SQLUSMALLINT, [first, second]: &mut [Text; 2]) -> SQLRETURN {
+    fn read_entry(&self, list: List, direction: SQLUSMALLINT, texts: [Text; 2]) -> (SQLRETURN, [Text; 2]) {
         let manager = self.manager();
-        let (first_text, second_text) = (first.as_mut_ptr(), second.as_mut_ptr());
-        let (first_capacity, second_capacity) = (first.units.len() as SQLSMALLINT, second.units.len() as SQLSMALLINT);
+        let read = match list {
+            List::DataSources => DriverManager::SQLDataSourcesW,
+            List::Drivers => DriverManager::SQLDriversW,
+        };
+        let [mut first, mut second] = texts;
         // SAFETY: the environment is live, and the buffers have the capacities passed along.
-        unsafe {
-            match list {
-                List::DataSources => manager.SQLDataSourcesW(
-                    self.raw(),
-                    direction,
-                    first_text,
-                    first_capacity,
-                    &mut first.length,
-                    second_text,
-                    second_capacity,
-                    &mut second.length,
-                ),
-                List::Drivers => manager.SQLDriversW(
-                    self.raw(),
-                    direction,
-                    first_text,
-                    first_capacity,
-                    &mut first.length,
-                    second_text,
-                    second_capacity,
-                    &mut second.length,
-                ),
-            }
-        }
+        let ret = unsafe {
+            read(
+                manager,
+                self.raw(),
+                direction,
+                first.as_mut_ptr(),
+                first.units.len() as SQLSMALLINT,
+                &mut first.length,
+                second.as_mut_ptr(),
+                second.units.len() as SQLSMALLINT,
+                &mut second.length,
+            )
+        };
+        (ret, [first, second])
     }
 }

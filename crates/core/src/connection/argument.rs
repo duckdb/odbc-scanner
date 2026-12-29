@@ -13,9 +13,7 @@ pub struct ConnectionArgument {
 impl ConnectionArgument {
     pub fn resolve(function: &str, argument: &Value) -> Result<Self> {
         if argument.is_null()? {
-            return Err(Error::invalid_input(format!(
-                "'{function}' error: specified ODBC connection must be not NULL"
-            )));
+            return Err(null_connection(function));
         }
         match type_id(&argument.logical_type()?)? {
             LogicalTypeID::Varchar => {
@@ -49,4 +47,10 @@ impl ConnectionArgument {
             None => Ok(self.one_off),
         }
     }
+}
+
+pub fn null_connection(function: &str) -> Error {
+    Error::invalid_input(format!(
+        "'{function}' error: specified ODBC connection must be not NULL"
+    ))
 }

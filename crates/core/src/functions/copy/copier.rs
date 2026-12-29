@@ -208,7 +208,6 @@ impl Copier {
     }
 }
 
-/// Creates the table for the rows. Returns the statement that did it.
 fn create_table(statement: &Statement, options: &CopyOptions, columns: &[SourceColumn]) -> Result<String> {
     let query = create_table_statement(options, columns)?;
     // SAFETY: no parameters are bound.
@@ -217,7 +216,6 @@ fn create_table(statement: &Statement, options: &CopyOptions, columns: &[SourceC
     Ok(query)
 }
 
-/// The statement that inserts rows.
 struct Insert {
     statement: ConnectionStatement,
     query: String,
@@ -255,7 +253,8 @@ impl Insert {
     fn execute(&self, params: &mut ParamSet, quirks: &Quirks) -> Result<()> {
         let Self { statement, query, .. } = self;
         params.expect_types(&self.expected_types, quirks, query)?;
-        // SAFETY: the parameters live next to the statement, and resizing them drops the bindings.
+        // SAFETY: both parameter sets of the copier live next to the statement. Bindings end before the driver could
+        // read stale ones: resizing a set and preparing another query make the sets bind again.
         unsafe { params.bind(statement, quirks, query)? };
         // Some drivers cannot end a transaction while the cursor of the last execution is open.
         statement

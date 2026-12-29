@@ -46,7 +46,8 @@ impl FirstRow for VectorCollection {
         }
         if self.row_count()? == 0 {
             return Err(Error::invalid_input(format!(
-                "Cannot extract {name} function argument: vector contains no rows, column: {index}, columns count: {count}"
+                "Cannot extract {name} function argument: vector contains no rows, column: {index}, columns count: \
+                 {count}"
             )));
         }
 
@@ -59,8 +60,8 @@ impl FirstRow for VectorCollection {
         let id = type_id(vector.logical_type())?;
         if id != T::Element::TYPE_ID {
             return Err(Error::invalid_input(format!(
-                "Cannot extract {name} function argument: invalid column type: {}, expected: {}, column: {index}, columns \
-             count: {count}",
+                "Cannot extract {name} function argument: invalid column type: {}, expected: {}, column: {index}, \
+                 columns count: {count}",
                 id as u32,
                 T::Element::TYPE_ID as u32
             )));

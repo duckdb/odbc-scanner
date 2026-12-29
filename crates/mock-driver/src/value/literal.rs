@@ -32,7 +32,6 @@ pub fn parse_wide(text: &str) -> Option<Vec<u16>> {
         .collect()
 }
 
-/// Parses numbers with a separator between them.
 fn parse_fields<T: FromStr, const N: usize>(text: &str, separator: char) -> Result<[T; N], InvalidLiteral> {
     let fields: Result<Vec<T>, _> = text.split(separator).map(str::parse).collect();
     fields

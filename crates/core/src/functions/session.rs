@@ -14,7 +14,7 @@ use odbc_defs::SQL_AUTOCOMMIT_OFF;
 use super::{CATEGORY, FirstRow, with_side_effects};
 use crate::{
     arguments::positional,
-    connection::{Connection, Lease, TransactionEnd, cancel_running},
+    connection::{Connection, Lease, TransactionEnd, cancel_running, null_connection},
 };
 
 pub fn register<C: FunctionRegistrar>(link: &C) -> Result<()> {
@@ -102,10 +102,4 @@ fn signature(name: &str, description: &str) -> SignatureBuilder {
     SignatureBuilder::new()
         .param(positional::<i64>("connection"))
         .documentation(documentation)
-}
-
-fn null_connection(function: &str) -> Error {
-    Error::invalid_input(format!(
-        "'{function}' error: specified ODBC connection must be not NULL"
-    ))
 }

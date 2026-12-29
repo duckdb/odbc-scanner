@@ -38,7 +38,7 @@ impl CopyTransaction {
     }
 
     /// Rolls back when a step of the copy failed. The error stays the one of that step.
-    pub fn guard<T>(self, connection: &Connection, step: Result<T>) -> Result<T> {
+    pub fn roll_back_on_error<T>(self, connection: &Connection, step: Result<T>) -> Result<T> {
         // Errors of the source instance lose their class: a fatal one must not end the instance of the caller.
         let error = match step {
             Ok(value) => return Ok(value),
