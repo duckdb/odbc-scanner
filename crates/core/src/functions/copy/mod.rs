@@ -18,6 +18,7 @@ use duckdb_neo::{
         TableInitGlobalInput,
     },
     types::{Any, List, Map},
+    vector::{Unknown, Vector, WritableNativeElement},
 };
 use odbc_defs::*;
 
@@ -244,19 +245,19 @@ struct Progress {
 impl Progress {
     /// Writes the only row of a chunk.
     fn write(&self, output: &mut DataChunk<'_>) -> Result<()> {
-        macro_rules! write {
-            ($index:literal, $type:ty, $value:expr) => {{
-                let mut vector = output.get_vector_at_mut::<$type>($index)?;
-                vector.set_size(1)?;
-                vector.writer()?.set_option(0, $value)?;
-            }};
+        fn write<T: WritableNativeElement>(vector: Vector<'_, Unknown>, value: Option<&T::Write>) -> Result<()> {
+            let mut vector = vector.cast::<T>()?;
+            vector.set_size(1)?;
+            vector.writer()?.set_option(0, value)
         }
-        write!(0, bool, Some(&self.completed));
-        write!(1, u64, Some(&self.rows));
-        write!(2, f32, Some(&(self.elapsed_seconds as f32)));
-        write!(3, f32, Some(&(self.rows_per_second as f32)));
-        write!(4, String, self.create_table.as_deref());
-        Ok(())
+
+        let [completed, rows, elapsed_seconds, rows_per_second, create_table] =
+            output.get_vector_array_mut([0, 1, 2, 3, 4])?;
+        write::<bool>(completed, Some(&self.completed))?;
+        write::<u64>(rows, Some(&self.rows))?;
+        write::<f32>(elapsed_seconds, Some(&(self.elapsed_seconds as f32)))?;
+        write::<f32>(rows_per_second, Some(&(self.rows_per_second as f32)))?;
+        write::<String>(create_table, self.create_table.as_deref())
     }
 }
 

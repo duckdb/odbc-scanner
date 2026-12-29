@@ -63,13 +63,14 @@ impl TableFunctionCallbacks for ListDataSources {
         output: &mut DataChunk<'_>,
     ) -> Result<DataSourceResult> {
         let sources = Listing::next_chunk(input.global_state()?, output.capacity()?, read_data_sources)?;
+        let vectors = output.get_vector_array_mut([0, 1, 2])?;
         let columns: [fn(&DataSource) -> &str; 3] = [
             |source| &source.name,
             |source| &source.description,
             |source| source.kind,
         ];
-        for (index, column) in columns.into_iter().enumerate() {
-            let mut vector = output.get_vector_at_mut::<String>(index)?;
+        for (vector, column) in vectors.into_iter().zip(columns) {
+            let mut vector = vector.cast::<String>()?;
             vector.set_size(sources.len())?;
             let mut writer = vector.writer()?;
             for (row, source) in sources.iter().enumerate() {

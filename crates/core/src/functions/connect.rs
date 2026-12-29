@@ -1,13 +1,14 @@
 //! `odbc_connect`: opens a connection and returns its id.
 
 use duckdb_neo::{
-    DuckDBType, Error, Result,
+    DuckDBType, Error, FromValue, Result,
     connection::{Context, FunctionRegistrar},
     data_chunk::VectorCollection,
     logical_type::LogicalTypeID,
     scalar::{ScalarBindCallbacks, ScalarBindInput, ScalarCallbacks, ScalarExecInput, ScalarFunctionBuilder},
     signature::{FunctionDocumentationBuilder, FunctionParameter, SignatureBuilder},
-    types::Any,
+    types::{Any, Map},
+    value::Value,
     vector::{Unknown, Vector},
 };
 
@@ -137,30 +138,25 @@ fn connection_attributes(arguments: &VectorCollection) -> Result<Option<Vec<Conn
             "'odbc_connect' error: specified connection attribute map keys must be INTEGER",
         ));
     }
-    if !matches!(value_type, LogicalTypeID::Integer | LogicalTypeID::BigInt) {
-        return Err(Error::invalid_input(
+    match value_type {
+        LogicalTypeID::Integer => read_attributes::<i32>(&map),
+        LogicalTypeID::BigInt => read_attributes::<i64>(&map),
+        _ => Err(Error::invalid_input(
             "'odbc_connect' error: specified connection attribute map values must be INTEGER or BIGINT",
-        ));
+        )),
     }
+    .map(Some)
+}
 
+fn read_attributes<V: FromValue + Into<i64>>(map: &Value) -> Result<Vec<ConnectionAttribute>> {
     let null_entry =
         || Error::invalid_input("'odbc_connect' error: specified connection attribute map entries must not be NULL");
-    if map.is_null()? {
-        return Err(null_entry());
-    }
-    let attributes = map.children()?;
-    let attributes = attributes.as_chunks::<2>().0.iter().map(|[key, value]| {
-        let value = if value_type == LogicalTypeID::Integer {
-            value.get::<i32>()?.map(i64::from)
-        } else {
-            value.get::<i64>()?
-        };
-        Ok(ConnectionAttribute {
-            key: key.get()?.ok_or_else(null_entry)?,
-            value: value.ok_or_else(null_entry)?,
-        })
+    let Map(entries) = map.get::<Map<i32, V>>()?.ok_or_else(null_entry)?;
+    let attributes = entries.into_iter().map(|(key, value)| {
+        let value = value.ok_or_else(null_entry)?.into();
+        Ok(ConnectionAttribute { key, value })
     });
-    attributes.collect::<Result<_>>().map(Some)
+    attributes.collect()
 }
 
 /// The types of the keys and values of a MAP vector.

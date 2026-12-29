@@ -66,14 +66,15 @@ impl TableFunctionCallbacks for ListDrivers {
     ) -> Result<DataSourceResult> {
         let drivers = Listing::next_chunk(input.global_state()?, output.capacity()?, read_drivers)?;
 
-        let mut descriptions = output.get_vector_at_mut::<String>(0)?;
+        let [descriptions, attributes] = output.get_vector_array_mut([0, 1])?;
+        let mut descriptions = descriptions.cast::<String>()?;
         descriptions.set_size(drivers.len())?;
         let mut writer = descriptions.writer()?;
         for (row, driver) in drivers.iter().enumerate() {
             writer.set(row, &driver.description)?;
         }
 
-        let mut attributes = output.get_vector_at_mut::<Attributes>(1)?;
+        let mut attributes = attributes.cast::<Attributes>()?;
         attributes.set_size(drivers.len())?;
         attributes.set_child_size(drivers.iter().map(|driver| driver.attributes.len()).sum())?;
         let mut writer = attributes.map_writer()?;
