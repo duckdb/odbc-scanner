@@ -54,11 +54,7 @@ mod tests {
             ("DuckDB", "libduckdb_odbc.so", Dbms::Generic),
         ];
         for (dbms, driver, expected) in cases {
-            assert_eq!(
-                Dbms::from_names(dbms, driver),
-                expected,
-                "{dbms} / {driver}"
-            );
+            assert_eq!(Dbms::from_names(dbms, driver), expected, "{dbms} / {driver}");
         }
     }
 }

@@ -7,9 +7,8 @@ use duckdb_neo::{
     data_chunk::DataChunk,
     logical_type::LogicalTypeID,
     types::{
-        BlobValue, DateValue, DecimalContainer, DecimalSignature, DecimalValue, HugeDecimal,
-        LongDecimal, ShortDecimal, TimeValue, TimestampNsValue, TimestampTzValue, TimestampValue,
-        UuidValueRaw, WordDecimal,
+        BlobValue, DateValue, DecimalContainer, DecimalSignature, DecimalValue, HugeDecimal, LongDecimal, ShortDecimal,
+        TimeValue, TimestampNsValue, TimestampTzValue, TimestampValue, UuidValueRaw, WordDecimal,
     },
     value::Value,
     vector::{ReadableNativeElement, Unknown},
@@ -114,9 +113,7 @@ impl IntoParam for &str {
 impl IntoParam for String {
     /// Constant text ends at the first NUL.
     fn into_param(self, quirks: &Quirks) -> ParamValue {
-        let text = self
-            .split_once('\0')
-            .map_or(self.as_str(), |(head, _)| head);
+        let text = self.split_once('\0').map_or(self.as_str(), |(head, _)| head);
         text.into_param(quirks)
     }
 }
@@ -169,11 +166,7 @@ impl IntoParam for TimeValue {
                 fraction: time.micros * 1000,
             })
         } else {
-            ParamValue::Time(SQL_TIME_STRUCT {
-                hour,
-                minute,
-                second,
-            })
+            ParamValue::Time(SQL_TIME_STRUCT { hour, minute, second })
         }
     }
 }
@@ -212,10 +205,7 @@ fn timestamp_param(micros: i64, nanos: i64, quirks: &Quirks) -> ParamValue {
 
 /// Zeroes the last digits of a number that has more than `max_digits`.
 fn limit_digits(number: i64, max_digits: u8) -> i64 {
-    let digits = number
-        .unsigned_abs()
-        .checked_ilog10()
-        .map_or(0, |log| log + 1);
+    let digits = number.unsigned_abs().checked_ilog10().map_or(0, |log| log + 1);
     let excess = digits.saturating_sub(max_digits.into());
     number - number % 10i64.pow(excess)
 }
@@ -250,9 +240,7 @@ impl ParamValue {
             LogicalTypeID::Uuid => get::<UuidValueRaw>(value, quirks),
             LogicalTypeID::Date => get::<DateValue>(value, quirks),
             LogicalTypeID::Time => get::<TimeValue>(value, quirks),
-            LogicalTypeID::Timestamp | LogicalTypeID::TimestampTz => {
-                get::<TimestampValue>(value, quirks)
-            }
+            LogicalTypeID::Timestamp | LogicalTypeID::TimestampTz => get::<TimestampValue>(value, quirks),
             LogicalTypeID::TimestampNs => get::<TimestampNsValue>(value, quirks),
             id => Err(Error::invalid_input(format!(
                 "Cannot extract parameters from STRUCT value: specified type is not supported, ID: {}, index: {index}",
@@ -274,11 +262,7 @@ impl ParamValue {
             Self::U64(value) => (value.into(), 38),
             other => return other,
         };
-        Self::Numeric(decimal::to_struct(&DecimalValue {
-            value,
-            width,
-            scale: 0,
-        }))
+        Self::Numeric(decimal::to_struct(&DecimalValue { value, width, scale: 0 }))
     }
 
     /// Numbers become text. Some drivers damage numbers that they convert to text themselves.
@@ -294,9 +278,7 @@ impl ParamValue {
             Self::U64(value) => value.to_string(),
             Self::F32(value) => general(value.into(), 9),
             Self::F64(value) => general(value, 17),
-            Self::Digits(Digits::Narrow(text)) if wide => {
-                String::from_utf8_lossy(&text).into_owned()
-            }
+            Self::Digits(Digits::Narrow(text)) if wide => String::from_utf8_lossy(&text).into_owned(),
             other => return other,
         };
         Self::Digits(if wide {
@@ -348,83 +330,17 @@ impl ParamValue {
 
         let (c_type, sql_type, column_size, digits, value): (_, _, _, _, SQLPOINTER) = match self {
             Self::Null => (SQL_C_DEFAULT, expected, 1, 0, std::ptr::null_mut()),
-            Self::Bool(value) => (
-                SQL_C_BIT,
-                expected_or(SQL_BIT),
-                0,
-                0,
-                (&raw mut *value).cast(),
-            ),
-            Self::I8(value) => (
-                SQL_C_STINYINT,
-                integer_or(SQL_TINYINT),
-                0,
-                0,
-                (&raw mut *value).cast(),
-            ),
-            Self::U8(value) => (
-                SQL_C_UTINYINT,
-                integer_or(SQL_TINYINT),
-                0,
-                0,
-                (&raw mut *value).cast(),
-            ),
-            Self::I16(value) => (
-                SQL_C_SSHORT,
-                integer_or(SQL_SMALLINT),
-                0,
-                0,
-                (&raw mut *value).cast(),
-            ),
-            Self::U16(value) => (
-                SQL_C_USHORT,
-                integer_or(SQL_SMALLINT),
-                0,
-                0,
-                (&raw mut *value).cast(),
-            ),
-            Self::I32(value) => (
-                SQL_C_SLONG,
-                integer_or(SQL_INTEGER),
-                0,
-                0,
-                (&raw mut *value).cast(),
-            ),
-            Self::U32(value) => (
-                SQL_C_ULONG,
-                integer_or(SQL_INTEGER),
-                0,
-                0,
-                (&raw mut *value).cast(),
-            ),
-            Self::I64(value) => (
-                SQL_C_SBIGINT,
-                integer_or(SQL_BIGINT),
-                0,
-                0,
-                (&raw mut *value).cast(),
-            ),
-            Self::U64(value) => (
-                SQL_C_UBIGINT,
-                integer_or(SQL_BIGINT),
-                0,
-                0,
-                (&raw mut *value).cast(),
-            ),
-            Self::F32(value) => (
-                SQL_C_FLOAT,
-                expected_or(SQL_FLOAT),
-                0,
-                0,
-                (&raw mut *value).cast(),
-            ),
-            Self::F64(value) => (
-                SQL_C_DOUBLE,
-                expected_or(SQL_DOUBLE),
-                0,
-                0,
-                (&raw mut *value).cast(),
-            ),
+            Self::Bool(value) => (SQL_C_BIT, expected_or(SQL_BIT), 0, 0, (&raw mut *value).cast()),
+            Self::I8(value) => (SQL_C_STINYINT, integer_or(SQL_TINYINT), 0, 0, (&raw mut *value).cast()),
+            Self::U8(value) => (SQL_C_UTINYINT, integer_or(SQL_TINYINT), 0, 0, (&raw mut *value).cast()),
+            Self::I16(value) => (SQL_C_SSHORT, integer_or(SQL_SMALLINT), 0, 0, (&raw mut *value).cast()),
+            Self::U16(value) => (SQL_C_USHORT, integer_or(SQL_SMALLINT), 0, 0, (&raw mut *value).cast()),
+            Self::I32(value) => (SQL_C_SLONG, integer_or(SQL_INTEGER), 0, 0, (&raw mut *value).cast()),
+            Self::U32(value) => (SQL_C_ULONG, integer_or(SQL_INTEGER), 0, 0, (&raw mut *value).cast()),
+            Self::I64(value) => (SQL_C_SBIGINT, integer_or(SQL_BIGINT), 0, 0, (&raw mut *value).cast()),
+            Self::U64(value) => (SQL_C_UBIGINT, integer_or(SQL_BIGINT), 0, 0, (&raw mut *value).cast()),
+            Self::F32(value) => (SQL_C_FLOAT, expected_or(SQL_FLOAT), 0, 0, (&raw mut *value).cast()),
+            Self::F64(value) => (SQL_C_DOUBLE, expected_or(SQL_DOUBLE), 0, 0, (&raw mut *value).cast()),
             Self::Numeric(value) => (
                 SQL_C_NUMERIC,
                 expected_or(SQL_NUMERIC),
@@ -438,73 +354,21 @@ impl ParamValue {
                 } else {
                     SQL_VARCHAR
                 };
-                (
-                    SQL_C_CHAR,
-                    sql_type,
-                    text.len(),
-                    0,
-                    text.as_mut_ptr().cast(),
-                )
+                (SQL_C_CHAR, sql_type, text.len(), 0, text.as_mut_ptr().cast())
             }
-            Self::Digits(Digits::Wide(text)) => (
-                SQL_C_WCHAR,
-                expected,
-                text.len(),
-                0,
-                text.as_mut_ptr().cast(),
-            ),
+            Self::Digits(Digits::Wide(text)) => (SQL_C_WCHAR, expected, text.len(), 0, text.as_mut_ptr().cast()),
             Self::Text(text) => {
-                let sql_type = if is_long {
-                    SQL_WLONGVARCHAR
-                } else {
-                    SQL_WVARCHAR
-                };
-                (
-                    SQL_C_WCHAR,
-                    sql_type,
-                    text.len(),
-                    0,
-                    text.as_mut_ptr().cast(),
-                )
+                let sql_type = if is_long { SQL_WLONGVARCHAR } else { SQL_WVARCHAR };
+                (SQL_C_WCHAR, sql_type, text.len(), 0, text.as_mut_ptr().cast())
             }
             Self::Blob(bytes) => {
-                let sql_type = if is_long {
-                    SQL_LONGVARBINARY
-                } else {
-                    SQL_VARBINARY
-                };
-                (
-                    SQL_C_BINARY,
-                    sql_type,
-                    bytes.len(),
-                    0,
-                    bytes.as_mut_ptr().cast(),
-                )
+                let sql_type = if is_long { SQL_LONGVARBINARY } else { SQL_VARBINARY };
+                (SQL_C_BINARY, sql_type, bytes.len(), 0, bytes.as_mut_ptr().cast())
             }
-            Self::Uuid(value) => (
-                SQL_C_GUID,
-                SQL_GUID,
-                size_of_val(value),
-                0,
-                (&raw mut *value).cast(),
-            ),
-            Self::Date(value) => (
-                SQL_C_TYPE_DATE,
-                SQL_TYPE_DATE,
-                0,
-                0,
-                (&raw mut *value).cast(),
-            ),
-            Self::Time(value) => (
-                SQL_C_TYPE_TIME,
-                SQL_TYPE_TIME,
-                0,
-                0,
-                (&raw mut *value).cast(),
-            ),
-            Self::TimeWithFraction(value) => {
-                (SQL_C_BINARY, SQL_SS_TIME2, 0, 6, (&raw mut *value).cast())
-            }
+            Self::Uuid(value) => (SQL_C_GUID, SQL_GUID, size_of_val(value), 0, (&raw mut *value).cast()),
+            Self::Date(value) => (SQL_C_TYPE_DATE, SQL_TYPE_DATE, 0, 0, (&raw mut *value).cast()),
+            Self::Time(value) => (SQL_C_TYPE_TIME, SQL_TYPE_TIME, 0, 0, (&raw mut *value).cast()),
+            Self::TimeWithFraction(value) => (SQL_C_BINARY, SQL_SS_TIME2, 0, 6, (&raw mut *value).cast()),
             Self::Timestamp(value) => {
                 let sql_type = if quirks.timestamp_params_as_sf_timestamp_ntz {
                     SQL_SF_TIMESTAMP_NTZ
@@ -512,13 +376,7 @@ impl ParamValue {
                     SQL_TYPE_TIMESTAMP
                 };
                 let digits = quirks.timestamp_max_fraction_precision.into();
-                (
-                    SQL_C_TYPE_TIMESTAMP,
-                    sql_type,
-                    0,
-                    digits,
-                    (&raw mut *value).cast(),
-                )
+                (SQL_C_TYPE_TIMESTAMP, sql_type, 0, digits, (&raw mut *value).cast())
             }
         };
         ParameterBinding {
@@ -652,12 +510,7 @@ impl ParamSet {
     }
 
     /// Tells what SQL types the driver expects, and converts values that drivers are known to mishandle for them.
-    pub fn expect_types(
-        &mut self,
-        expected: &[SQLSMALLINT],
-        quirks: &Quirks,
-        query: &str,
-    ) -> Result<()> {
+    pub fn expect_types(&mut self, expected: &[SQLSMALLINT], quirks: &Quirks, query: &str) -> Result<()> {
         if expected.len() != self.slots.len() {
             return Err(Error::invalid_input(format!(
                 "Incorrect number of parameters specified, query: '{query}', expected: {}, actual: {}",
@@ -683,13 +536,8 @@ impl ParamSet {
     /// again: some drivers lose rows when every row is bound.
     ///
     /// # Safety
-    /// The set must live, and not be resized, until its parameters are bound again, reset or the statement is freed.
-    pub unsafe fn bind(
-        &mut self,
-        statement: &Statement,
-        quirks: &Quirks,
-        query: &str,
-    ) -> Result<()> {
+    /// The set must live, and not be resized, for as long as the statement is executed with these bindings.
+    pub unsafe fn bind(&mut self, statement: &Statement, quirks: &Quirks, query: &str) -> Result<()> {
         if self.slots.is_empty() {
             return Ok(());
         }
@@ -718,20 +566,15 @@ impl ParamSet {
             let binding = slot.value.binding(slot.expected, quirks);
             let sql_type = binding.sql_type;
             // SAFETY: the binding points into the slot, which the caller keeps alive and in place.
-            unsafe {
-                statement.bind_parameter(
-                    parameter as SQLUSMALLINT,
-                    binding,
-                    &raw mut slot.indicator,
-                )
-            }
-            .map_err(|ret| {
-                let bound = slot.value.describe(sql_type);
-                statement.error(
-                    format!("'SQLBindParameter' {bound} index: {parameter}, query: '{query}'"),
-                    ret,
-                )
-            })?;
+            unsafe { statement.bind_parameter(parameter as SQLUSMALLINT, binding, &raw mut slot.indicator) }.map_err(
+                |ret| {
+                    let bound = slot.value.describe(sql_type);
+                    statement.error(
+                        format!("'SQLBindParameter' {bound} index: {parameter}, query: '{query}'"),
+                        ret,
+                    )
+                },
+            )?;
             *bound = Some(shape);
         }
         Ok(())
@@ -745,11 +588,7 @@ pub fn expected_types(statement: &Statement, query: &str) -> Result<Vec<SQLSMALL
         .map_err(|ret| statement.error(format!("'SQLNumParams' failed, query: '{query}'"), ret))?;
     Ok((1..=count.max(0) as SQLUSMALLINT)
         // Describing parameters is optional for drivers.
-        .map(|parameter| {
-            statement
-                .parameter_type(parameter)
-                .unwrap_or(SQL_UNKNOWN_TYPE)
-        })
+        .map(|parameter| statement.parameter_type(parameter).unwrap_or(SQL_UNKNOWN_TYPE))
         .collect())
 }
 
@@ -757,11 +596,7 @@ pub fn expected_types(statement: &Statement, query: &str) -> Result<Vec<SQLSMALL
 pub type ColumnParams<'c> = Box<dyn Fn(usize) -> Result<ParamValue> + 'c>;
 
 /// Prepares reading the flat column `index` of a chunk.
-pub fn column_params<'c>(
-    chunk: &'c DataChunk<'_>,
-    index: usize,
-    quirks: &'c Quirks,
-) -> Result<ColumnParams<'c>> {
+pub fn column_params<'c>(chunk: &'c DataChunk<'_>, index: usize, quirks: &'c Quirks) -> Result<ColumnParams<'c>> {
     fn read<'c, T: ReadableNativeElement + 'c>(
         chunk: &'c DataChunk<'_>,
         index: usize,

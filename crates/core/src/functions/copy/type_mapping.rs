@@ -54,9 +54,7 @@ pub fn type_from_name(name: &str) -> Result<LogicalTypeID> {
     names
         .find(|(_, known)| *known == name)
         .map(|(id, _)| *id)
-        .ok_or_else(|| {
-            Error::invalid_input(format!("Unknown DuckDB type name specified: '{name}'"))
-        })
+        .ok_or_else(|| Error::invalid_input(format!("Unknown DuckDB type name specified: '{name}'")))
 }
 
 fn type_name(id: LogicalTypeID) -> &'static str {
@@ -165,10 +163,7 @@ pub fn default_column_types(dbms: Dbms) -> HashMap<LogicalTypeID, String> {
         Dbms::Firebird => FIREBIRD,
         _ => GENERIC,
     };
-    mapping
-        .iter()
-        .map(|(id, name)| (*id, (*name).to_owned()))
-        .collect()
+    mapping.iter().map(|(id, name)| (*id, (*name).to_owned())).collect()
 }
 
 /// The column type for a type of DuckDB, with the precision and scale of a DECIMAL filled in.
@@ -209,22 +204,14 @@ mod tests {
     #[test]
     fn fills_in_precision_and_scale() {
         let mapping = default_column_types(Dbms::Oracle);
-        let decimal = Some(DecimalSignature {
-            width: 18,
-            scale: 3,
-        });
+        let decimal = Some(DecimalSignature { width: 18, scale: 3 });
         assert_eq!(
             column_type(&mapping, LogicalTypeID::Decimal, decimal).unwrap(),
             "NUMBER(18,3)"
         );
+        assert_eq!(column_type(&mapping, LogicalTypeID::Date, None).unwrap(), "DATE");
         assert_eq!(
-            column_type(&mapping, LogicalTypeID::Date, None).unwrap(),
-            "DATE"
-        );
-        assert_eq!(
-            column_type(&mapping, LogicalTypeID::Uuid, None)
-                .unwrap_err()
-                .message,
+            column_type(&mapping, LogicalTypeID::Uuid, None).unwrap_err().message,
             format!(
                 "'odbc_copy' error: column type not recognized, id: {}, name: 'DUCKDB_TYPE_UUID'",
                 LogicalTypeID::Uuid as u32

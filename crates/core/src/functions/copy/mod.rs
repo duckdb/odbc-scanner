@@ -17,8 +17,8 @@ use duckdb_neo::{
     logical_type::LogicalType,
     signature::{FunctionDocumentationBuilder, SignatureBuilder},
     table_function::{
-        DataSourceResult, TableBindInput, TableExecInput, TableFunctionBuilder,
-        TableFunctionCallbacks, TableInitGlobalInput,
+        DataSourceResult, TableBindInput, TableExecInput, TableFunctionBuilder, TableFunctionCallbacks,
+        TableInitGlobalInput,
     },
     types::{Any, List, Map},
 };
@@ -32,7 +32,7 @@ use self::{
 use super::CATEGORY;
 use crate::{
     arguments::{binder_error, constant, optional, positional},
-    connection::{Connection, ConnectionArgument, Lease, TransactionEnd, verify_external_access},
+    connection::{Connection, ConnectionArgument, ConnectionStatement, Lease, TransactionEnd, verify_external_access},
     odbc::Statement,
     param::{ParamSet, column_params, expected_types},
     quirks::Quirks,
@@ -96,15 +96,13 @@ enum ScanState {
     Pending,
     Copying(Box<Copier>),
     /// Every row is inserted. The transaction still has to be committed.
-    Copied {
-        original_autocommit: SQLUINTEGER,
-    },
+    Copied(Box<Copier>),
     Finished,
 }
 
 impl Drop for Scan {
     fn drop(&mut self) {
-        // The statement goes before its connection.
+        // The statement is freed when the lease ends.
         *self.state.get_mut().unwrap_or_else(PoisonError::into_inner) = ScanState::Finished;
         if self.close_connection
             && let Some(lease) = self.lease.take()
@@ -123,11 +121,7 @@ impl TableFunctionCallbacks for Copy {
         bind(context, &input).map_err(binder_error)
     }
 
-    fn init_global_state(
-        &self,
-        _context: &Context,
-        input: TableInitGlobalInput<'_, Self>,
-    ) -> Result<Option<Scan>> {
+    fn init_global_state(&self, _context: &Context, input: TableInitGlobalInput<'_, Self>) -> Result<Option<Scan>> {
         let bound = input.bind_data()?;
         let id = bound.connection_id;
         let lease = Lease::take(id).ok_or_else(|| {
@@ -152,34 +146,31 @@ impl TableFunctionCallbacks for Copy {
         let bound = input.bind_data()?;
         let missing = || Error::internal("odbc_copy runs without its state");
         let scan = input.global_state()?.ok_or_else(missing)?;
-        let connection = scan.lease.as_ref().ok_or_else(missing)?.connection();
+        let lease = scan.lease.as_ref().ok_or_else(missing)?;
+        let connection = lease.connection();
         let mut state = scan.state.lock().unwrap_or_else(PoisonError::into_inner);
 
         *state = match std::mem::replace(&mut *state, ScanState::Finished) {
             ScanState::Pending => {
                 let original_autocommit = begin(connection, &bound.options)?;
                 let copy = || {
-                    let mut copier =
-                        Box::new(Copier::start(connection, bound, original_autocommit)?);
+                    let mut copier = Box::new(Copier::start(lease, bound, original_autocommit)?);
                     let progress = copier.copy_chunk(connection, bound)?;
                     Ok((copier, progress))
                 };
                 let copied = roll_back_on_error(copy(), connection, bound, original_autocommit)?;
-                report(copied, original_autocommit, output)?
+                report(copied, output)?
             }
             ScanState::Copying(mut copier) => {
                 let original_autocommit = copier.original_autocommit;
                 let progress = copier.copy_chunk(connection, bound);
-                let progress =
-                    roll_back_on_error(progress, connection, bound, original_autocommit)?;
-                report((copier, progress), original_autocommit, output)?
+                let progress = roll_back_on_error(progress, connection, bound, original_autocommit)?;
+                report((copier, progress), output)?
             }
-            ScanState::Copied {
-                original_autocommit,
-            } => {
+            ScanState::Copied(copier) => {
                 if bound.options.copy_in_transaction {
                     connection.end_transaction(TransactionEnd::Commit)?;
-                    connection.set_autocommit(original_autocommit, "SQL_ATTR_AUTOCOMMIT")?;
+                    connection.set_autocommit(copier.original_autocommit, "SQL_ATTR_AUTOCOMMIT")?;
                 }
                 ScanState::Finished
             }
@@ -237,10 +228,7 @@ fn roll_back_on_error<T>(
         result => return result,
     };
     let also = |step: &str, other: Error| {
-        Error::invalid_input(format!(
-            "{} (also, {step} failed: {})",
-            error.message, other.message
-        ))
+        Error::invalid_input(format!("{} (also, {step} failed: {})", error.message, other.message))
     };
     connection
         .end_transaction(TransactionEnd::Rollback)
@@ -260,11 +248,7 @@ struct Progress {
     create_table: Option<String>,
 }
 
-fn report(
-    (copier, progress): (Box<Copier>, Progress),
-    original_autocommit: SQLUINTEGER,
-    output: &mut DataChunk<'_>,
-) -> Result<ScanState> {
+fn report((copier, progress): (Box<Copier>, Progress), output: &mut DataChunk<'_>) -> Result<ScanState> {
     macro_rules! write {
         ($index:literal, $type:ty, $value:expr) => {{
             let mut vector = output.get_vector_at_mut::<$type>($index)?;
@@ -279,17 +263,15 @@ fn report(
     write!(4, String, progress.create_table.as_deref());
 
     Ok(if progress.completed {
-        ScanState::Copied {
-            original_autocommit,
-        }
+        ScanState::Copied(copier)
     } else {
         ScanState::Copying(copier)
     })
 }
 
-/// The state of a running copy. Fields drop in order, so the statement goes before the parameters bound to it.
+/// The state of a running copy.
 struct Copier {
-    statement: Statement,
+    statement: ConnectionStatement,
     insert: String,
     /// How many rows the prepared statement inserts.
     prepared_rows: usize,
@@ -308,23 +290,19 @@ struct Copier {
 
 impl Copier {
     /// Opens the source, creates the table and prepares the first statement.
-    fn start(
-        connection: &Connection,
-        bound: &BoundCopy,
-        original_autocommit: SQLUINTEGER,
-    ) -> Result<Self> {
+    fn start(lease: &Lease, bound: &BoundCopy, original_autocommit: SQLUINTEGER) -> Result<Self> {
         let options = &bound.options;
         let source = SourceReader::open(&options.source)?;
-        let statement = connection.statement()?;
+        let statement = lease.statement()?;
 
         let mut create_table = None;
         if options.create_table {
             let query = create_table_statement(options, source.columns())?;
-            statement.execute_direct(&query).map_err(|ret| {
-                statement.error(format!("'SQLExecDirectW' failed, query: '{query}'"), ret)
-            })?;
+            statement
+                .execute_direct(&query)
+                .map_err(|ret| statement.error(format!("'SQLExecDirectW' failed, query: '{query}'"), ret))?;
             if options.copy_in_transaction && options.commit_after_create_table {
-                connection.end_transaction(TransactionEnd::Commit)?;
+                lease.connection().end_transaction(TransactionEnd::Commit)?;
             }
             create_table = Some(query);
         }
@@ -391,11 +369,7 @@ impl Copier {
             rows: self.inserted,
             elapsed_seconds: millis(self.started) / 1000.0,
             rows_per_second: measured_rows as f64 / millis(since) * 1000.0,
-            create_table: if completed {
-                self.create_table.take()
-            } else {
-                None
-            },
+            create_table: if completed { self.create_table.take() } else { None },
         })
     }
 
@@ -429,10 +403,7 @@ impl Copier {
             self.inserted += batch_rows as u64;
             self.inserted_in_transaction += batch_rows as u64;
             let limit = bound.options.max_records_in_transaction;
-            if bound.options.copy_in_transaction
-                && limit > 0
-                && self.inserted_in_transaction > limit
-            {
+            if bound.options.copy_in_transaction && limit > 0 && self.inserted_in_transaction > limit {
                 connection.end_transaction(TransactionEnd::Commit)?;
                 self.inserted_in_transaction = 0;
             }
@@ -449,8 +420,7 @@ impl Copier {
         self.batch.resize(rows * width);
         let statement_rows = bound.options.batch_rows(rows);
         self.prepare(bound, statement_rows)?;
-        self.expected_types
-            .resize(statement_rows * width, SQL_UNKNOWN_TYPE);
+        self.expected_types.resize(statement_rows * width, SQL_UNKNOWN_TYPE);
         if statement_rows > 1 {
             return self.execute_batch(&bound.quirks);
         }
@@ -488,16 +458,12 @@ fn execute(
     query: &str,
 ) -> Result<()> {
     params.expect_types(expected_types, quirks, query)?;
-    // SAFETY: the parameters live next to the statement, which is freed first, and resizing them drops the bindings.
+    // SAFETY: the parameters live next to the statement, and resizing them drops the bindings.
     unsafe { params.bind(statement, quirks, query)? };
     // Some drivers cannot end a transaction while the cursor of the last execution is open.
-    statement.close_cursor().map_err(|ret| {
-        statement.error(
-            format!("'SQLFreeStmt' with SQL_CLOSE failed, query: '{query}'"),
-            ret,
-        )
-    })?;
+    statement
+        .close_cursor()
+        .map_err(|ret| statement.error(format!("'SQLFreeStmt' with SQL_CLOSE failed, query: '{query}'"), ret))?;
     // SAFETY: the bound parameters are live, and `params` is borrowed exclusively.
-    unsafe { statement.execute() }
-        .map_err(|ret| statement.error(format!("'SQLExecute' failed, query: '{query}'"), ret))
+    unsafe { statement.execute() }.map_err(|ret| statement.error(format!("'SQLExecute' failed, query: '{query}'"), ret))
 }

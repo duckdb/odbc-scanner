@@ -26,8 +26,7 @@ const INSTALL_HINT: &str = "please check that ODBC Driver Manager is available i
 #[cfg(target_os = "macos")]
 const INSTALL_HINT: &str = "please install unixODBC, for example: 'brew install unixodbc'";
 #[cfg(not(any(windows, target_os = "macos")))]
-const INSTALL_HINT: &str =
-    "please install unixODBC, for example: 'apt install unixodbc' or 'dnf install unixODBC'";
+const INSTALL_HINT: &str = "please install unixODBC, for example: 'apt install unixodbc' or 'dnf install unixODBC'";
 
 macro_rules! driver_manager {
     ($(fn $name:ident($($arg:ident: $type:ty),* $(,)?);)+) => {
@@ -146,10 +145,7 @@ fn load() -> std::result::Result<DriverManager, String> {
             Err(error) => last_error = error,
         }
     }
-    let attempted: Vec<String> = LIBRARY_NAMES
-        .iter()
-        .map(|name| format!("'{name}'"))
-        .collect();
+    let attempted: Vec<String> = LIBRARY_NAMES.iter().map(|name| format!("'{name}'")).collect();
     Err(format!(
         "ODBC driver manager library cannot be loaded, {INSTALL_HINT}, attempted: {}, last error: {last_error}",
         attempted.join(", ")
@@ -188,11 +184,7 @@ impl Library {
             // SAFETY: dlerror returns null or a string that is valid until the next dl call of this thread.
             let message = unsafe {
                 let message = sys::dlerror();
-                (!message.is_null()).then(|| {
-                    std::ffi::CStr::from_ptr(message)
-                        .to_string_lossy()
-                        .into_owned()
-                })
+                (!message.is_null()).then(|| std::ffi::CStr::from_ptr(message).to_string_lossy().into_owned())
             };
             return Err(message.unwrap_or_else(|| "N/A".to_owned()));
         }
@@ -205,17 +197,10 @@ impl Library {
     fn open(name: &'static str) -> std::result::Result<Self, String> {
         let path: Vec<u16> = name.encode_utf16().chain([0]).collect();
         // SAFETY: the path is NUL-terminated, and only the system directory is searched.
-        let handle = unsafe {
-            sys::LoadLibraryExW(
-                path.as_ptr(),
-                std::ptr::null_mut(),
-                sys::LOAD_LIBRARY_SEARCH_SYSTEM32,
-            )
-        };
+        let handle =
+            unsafe { sys::LoadLibraryExW(path.as_ptr(), std::ptr::null_mut(), sys::LOAD_LIBRARY_SEARCH_SYSTEM32) };
         if handle.is_null() {
-            let code = std::io::Error::last_os_error()
-                .raw_os_error()
-                .unwrap_or_default();
+            let code = std::io::Error::last_os_error().raw_os_error().unwrap_or_default();
             return Err(format!("error code: {code}"));
         }
         Ok(Self { handle, name })

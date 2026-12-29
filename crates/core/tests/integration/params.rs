@@ -52,11 +52,7 @@ fn null_and_value() -> Result<()> {
     let dbms = require_dbms!(not FlightSql);
     let scanner = Scanner::open()?;
     let second = dbms.select_bigint("?", "AS c2");
-    let sql = second.replacen(
-        "SELECT ",
-        &format!("SELECT {}, ", dbms.cast_bigint("?", "AS c1")),
-        1,
-    );
+    let sql = second.replacen("SELECT ", &format!("SELECT {}, ", dbms.cast_bigint("?", "AS c1")), 1);
     let rows = scanner.odbc_query(&sql, ", params=row(NULL, 42)")?;
     assert_eq!(rows.bigint(dbms, 0, 0), None);
     assert_eq!(rows.bigint(dbms, 1, 0), Some(42));
@@ -67,8 +63,7 @@ fn null_and_value() -> Result<()> {
 fn rebinding() -> Result<()> {
     let dbms = require_dbms!(not FlightSql);
     let scanner = Scanner::open()?;
-    let statement =
-        scanner.prepare_odbc_query(&dbms.select_bigint("?", "AS col1"), ", params=row(?)")?;
+    let statement = scanner.prepare_odbc_query(&dbms.select_bigint("?", "AS col1"), ", params=row(?)")?;
     for value in [42_i32, 43] {
         let rows = execute(&statement, &[&value])?;
         assert_eq!(rows.bigint(dbms, 0, 0), Some(i64::from(value)));

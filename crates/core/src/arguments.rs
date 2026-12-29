@@ -52,9 +52,9 @@ pub fn named_any(arguments: &BindArguments<'_>, name: &str) -> Result<Option<Val
 }
 
 fn constant_value(argument: &BindArgument<'_>) -> Result<Value> {
-    argument.value()?.ok_or_else(|| {
-        Error::invalid_input(format!("Argument {} is not a constant", argument.index()))
-    })
+    argument
+        .value()?
+        .ok_or_else(|| Error::invalid_input(format!("Argument {} is not a constant", argument.index())))
 }
 
 /// The id of a type. A TUPLE is an unnamed STRUCT and handled like one.

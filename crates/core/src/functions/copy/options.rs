@@ -55,11 +55,7 @@ pub struct CopyOptions {
 }
 
 impl CopyOptions {
-    pub fn parse(
-        context: &Context,
-        arguments: &BindArguments<'_>,
-        dbms: Dbms,
-    ) -> Result<(Self, Quirks)> {
+    pub fn parse(context: &Context, arguments: &BindArguments<'_>, dbms: Dbms) -> Result<(Self, Quirks)> {
         let source = SourceOptions::parse(arguments)?;
         let quirks = Quirks::resolve(dbms, arguments)?;
         let batch_size = parse_batch_size(context, arguments)?;
@@ -71,8 +67,7 @@ impl CopyOptions {
             _ => "",
         };
         let text = |name: &str| -> Result<Option<String>> { named(arguments, name) };
-        let flag =
-            |name: &str, default: bool| Ok::<_, Error>(named(arguments, name)?.unwrap_or(default));
+        let flag = |name: &str, default: bool| Ok::<_, Error>(named(arguments, name)?.unwrap_or(default));
 
         let table = text("dest_table")?.unwrap_or_default();
         let batch_query = text("dest_query")?.unwrap_or_default();
@@ -98,11 +93,9 @@ impl CopyOptions {
             batch_size,
             use_insert_all: flag("use_insert_all", dbms == Dbms::Oracle)?,
             use_insert_union: flag("use_insert_union", dbms == Dbms::Firebird)?,
-            dummy_table: text("dummy_table_name")?
-                .unwrap_or_else(|| default_dummy_table.to_owned()),
+            dummy_table: text("dummy_table_name")?.unwrap_or_else(|| default_dummy_table.to_owned()),
             copy_in_transaction: flag("copy_in_transaction", true)?,
-            max_records_in_transaction: named(arguments, "max_records_in_transaction")?
-                .unwrap_or(0),
+            max_records_in_transaction: named(arguments, "max_records_in_transaction")?.unwrap_or(0),
             table,
             batch_query,
             single_query: text("dest_query_single")?.unwrap_or_default(),
@@ -129,8 +122,7 @@ impl CopyOptions {
 }
 
 fn parse_batch_size(context: &Context, arguments: &BindArguments<'_>) -> Result<u32> {
-    let vector_size =
-        DataChunk::create(context, [bool::logical_type(context)?], true)?.capacity()?;
+    let vector_size = DataChunk::create(context, [bool::logical_type(context)?], true)?.capacity()?;
     let batch_size = named(arguments, "batch_size")?.unwrap_or(DEFAULT_BATCH_SIZE);
     if batch_size != 0 && vector_size.is_multiple_of(batch_size as usize) {
         return Ok(batch_size);
@@ -145,10 +137,7 @@ fn parse_batch_size(context: &Context, arguments: &BindArguments<'_>) -> Result<
     )))
 }
 
-fn parse_column_types(
-    arguments: &BindArguments<'_>,
-    dbms: Dbms,
-) -> Result<HashMap<LogicalTypeID, String>> {
+fn parse_column_types(arguments: &BindArguments<'_>, dbms: Dbms) -> Result<HashMap<LogicalTypeID, String>> {
     let mut column_types = default_column_types(dbms);
     let Some(Map(entries)) = named::<Map<String, String>>(arguments, "column_types")? else {
         return Ok(column_types);
@@ -161,26 +150,19 @@ fn parse_column_types(
 
     let mut requested = HashMap::new();
     for (index, (name, column_type)) in entries.iter().enumerate() {
-        let error = |what: &str| {
-            Error::invalid_input(format!(
-                "'odbc_copy' error: 'column_types' map {what}, index: {index}"
-            ))
-        };
+        let error =
+            |what: &str| Error::invalid_input(format!("'odbc_copy' error: 'column_types' map {what}, index: {index}"));
         let name = trim(name);
         if name.is_empty() {
             return Err(error("keys must be not blank"));
         }
         let id = type_from_name(name)?;
-        let column_type = column_type
-            .as_deref()
-            .ok_or_else(|| error("values must be not NULL"))?;
+        let column_type = column_type.as_deref().ok_or_else(|| error("values must be not NULL"))?;
         let column_type = trim(column_type);
         if column_type.is_empty() {
             return Err(error("values must be not blank"));
         }
-        requested
-            .entry(id)
-            .or_insert_with(|| column_type.to_owned());
+        requested.entry(id).or_insert_with(|| column_type.to_owned());
     }
     column_types.extend(requested);
     Ok(column_types)
@@ -224,9 +206,9 @@ impl SourceOptions {
                 ));
             }
         };
-        let query = queries.pop().ok_or_else(|| {
-            Error::invalid_input("'odbc_copy' error: source queries list must be not empty")
-        })?;
+        let query = queries
+            .pop()
+            .ok_or_else(|| Error::invalid_input("'odbc_copy' error: source queries list must be not empty"))?;
 
         Ok(Self {
             database,
@@ -262,9 +244,7 @@ fn trim_queries(List(queries): List<String>) -> Result<Vec<String>> {
 fn parse_source_limit(limit: Option<u64>) -> Result<u64> {
     match limit {
         None => Ok(0),
-        Some(limit) if limit >= SOURCE_LIMIT_STEP && limit.is_multiple_of(SOURCE_LIMIT_STEP) => {
-            Ok(limit)
-        }
+        Some(limit) if limit >= SOURCE_LIMIT_STEP && limit.is_multiple_of(SOURCE_LIMIT_STEP) => Ok(limit),
         Some(limit) => Err(Error::invalid_input(format!(
             "'odbc_copy' error: invalid source limit specified: {limit}, must be larger or equal to 2048 and be \
              dividable by 2048 without a remainder"

@@ -57,18 +57,9 @@ impl Descriptor {
         self.role
     }
 
-    pub fn set_field(
-        &self,
-        record: SQLUSMALLINT,
-        field: SQLSMALLINT,
-        value: SQLSMALLINT,
-    ) -> Outcome {
+    pub fn set_field(&self, record: SQLUSMALLINT, field: SQLSMALLINT, value: SQLSMALLINT) -> Outcome {
         if self.role != Role::AppRow {
-            return Err(Diagnostic::new(
-                "HYC00",
-                "[Mock] Only the application row descriptor can be changed",
-            )
-            .into());
+            return Err(Diagnostic::new("HYC00", "[Mock] Only the application row descriptor can be changed").into());
         }
         // SAFETY: the statement owns the descriptor and does not move.
         match unsafe { self.statement.as_ref() } {

@@ -18,23 +18,16 @@ use crate::{
 };
 
 pub fn register<C: FunctionRegistrar>(link: &C) -> Result<()> {
-    register_command(
-        link,
-        "odbc_close",
-        "Closes an ODBC connection.",
-        |argument| {
-            let id = argument.ok_or_else(|| {
-                Error::invalid_input(
-                    "'odbc_close' error: specified ODBC connection argument must be not NULL",
-                )
-            })?;
-            // Closing a connection twice is fine.
-            if let Some(lease) = Lease::take(id) {
-                lease.close();
-            }
-            Ok(())
-        },
-    )?;
+    register_command(link, "odbc_close", "Closes an ODBC connection.", |argument| {
+        let id = argument.ok_or_else(|| {
+            Error::invalid_input("'odbc_close' error: specified ODBC connection argument must be not NULL")
+        })?;
+        // Closing a connection twice is fine.
+        if let Some(lease) = Lease::take(id) {
+            lease.close();
+        }
+        Ok(())
+    })?;
     register_transaction_command(
         link,
         "odbc_begin_transaction",
@@ -64,11 +57,8 @@ fn register_transaction_command<C: FunctionRegistrar>(
 ) -> Result<()> {
     register_command(link, name, description, move |argument| {
         let id = argument.ok_or_else(|| null_connection(name))?;
-        let lease = Lease::take(id).ok_or_else(|| {
-            Error::invalid_input(format!(
-                "'{name}' error: open ODBC connection not found, id: {id}"
-            ))
-        })?;
+        let lease = Lease::take(id)
+            .ok_or_else(|| Error::invalid_input(format!("'{name}' error: open ODBC connection not found, id: {id}")))?;
         command(lease.connection())
     })
 }
@@ -81,14 +71,10 @@ fn register_command<C: FunctionRegistrar>(
     command: impl Fn(Option<i64>) -> Result<()> + Send + Sync + 'static,
 ) -> Result<()> {
     let signature = signature(name, description).return_type(String::logical_type(link)?);
-    let function = MicroScalar::with_signature(
-        name,
-        signature,
-        move |_, arguments, mut output: Vector<'_, String>| {
-            command(first_row(arguments, 0)?)?;
-            output.writer()?.fill_null()
-        },
-    );
+    let function = MicroScalar::with_signature(name, signature, move |_, arguments, mut output: Vector<'_, String>| {
+        command(first_row(arguments, 0)?)?;
+        output.writer()?.fill_null()
+    });
     with_side_effects(function).register(link)
 }
 
@@ -99,16 +85,12 @@ fn register_cancel<C: FunctionRegistrar>(link: &C) -> Result<()> {
         "Cancels the query that runs on an ODBC connection. Returns whether there was one to cancel.",
     )
     .return_type(bool::logical_type(link)?);
-    let function = MicroScalar::with_signature(
-        NAME,
-        signature,
-        |_, arguments, mut output: Vector<'_, bool>| {
-            let id = first_row(arguments, 0)?.ok_or_else(|| null_connection(NAME))?;
-            let mut writer = output.writer()?;
-            writer.fill_null()?;
-            writer.set(0, &cancel_running(id))
-        },
-    );
+    let function = MicroScalar::with_signature(NAME, signature, |_, arguments, mut output: Vector<'_, bool>| {
+        let id = first_row(arguments, 0)?.ok_or_else(|| null_connection(NAME))?;
+        let mut writer = output.writer()?;
+        writer.fill_null()?;
+        writer.set(0, &cancel_running(id))
+    });
     with_side_effects(function).register(link)
 }
 

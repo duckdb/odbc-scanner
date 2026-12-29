@@ -55,9 +55,7 @@ impl<'a> Lexer<'a> {
                 }
                 '-' | '0'..='9' => self.number()?,
                 _ if first.is_ascii_alphabetic() || first == '_' => {
-                    let word = self.take_while(|character| {
-                        character.is_ascii_alphanumeric() || character == '_'
-                    });
+                    let word = self.take_while(|character| character.is_ascii_alphanumeric() || character == '_');
                     if self.rest.starts_with('\'') {
                         Token::Prefixed(word.to_owned(), self.quoted('\'')?)
                     } else {
@@ -109,16 +107,11 @@ impl<'a> Lexer<'a> {
         }
         if let Some(exponent) = self.rest.strip_prefix(['e', 'E']) {
             self.rest = exponent.strip_prefix(['-', '+']).unwrap_or(exponent);
-            if self
-                .take_while(|character| character.is_ascii_digit())
-                .is_empty()
-            {
+            if self.take_while(|character| character.is_ascii_digit()).is_empty() {
                 return Err(SyntaxError("expected digits in the exponent".to_owned()));
             }
         }
-        Ok(Token::Number(
-            start[..start.len() - self.rest.len()].to_owned(),
-        ))
+        Ok(Token::Number(start[..start.len() - self.rest.len()].to_owned()))
     }
 }
 
@@ -188,10 +181,7 @@ mod tests {
     #[test]
     fn markers_in_quotes_and_comments_do_not_count() {
         assert_eq!(count_parameter_markers("INSERT INTO t VALUES (?, ?)"), 2);
-        assert_eq!(
-            count_parameter_markers("SELECT '?', \"?\", ? -- ?\n, ? /* ? */"),
-            2
-        );
+        assert_eq!(count_parameter_markers("SELECT '?', \"?\", ? -- ?\n, ? /* ? */"), 2);
         assert_eq!(count_parameter_markers("SELECT 1 - 2 / ?"), 1);
         assert_eq!(count_parameter_markers(""), 0);
     }

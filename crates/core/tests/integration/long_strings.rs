@@ -30,15 +30,10 @@ fn text_parameters() -> Result<()> {
         Dbms::FlightSql => unreachable!("skipped above"),
     };
     let scanner = Scanner::open()?;
-    let statement =
-        scanner.prepare_odbc_query(&format!("SELECT {cast}"), ", params=row(?::VARCHAR)")?;
+    let statement = scanner.prepare_odbc_query(&format!("SELECT {cast}"), ", params=row(?::VARCHAR)")?;
     for text in lengths().map(digits) {
         let rows = execute(&statement, &[&text])?;
-        assert!(
-            rows.text(0, 0).as_ref() == Some(&text),
-            "length {}",
-            text.len()
-        );
+        assert!(rows.text(0, 0).as_ref() == Some(&text), "length {}", text.len());
     }
     Ok(())
 }
@@ -58,11 +53,7 @@ fn concatenated_text_parameters_in_oracle() -> Result<()> {
             &statement,
             &[&text; 8].map(|text| text as &dyn duckdb_neo::QueryParameter),
         )?;
-        assert!(
-            rows.text(0, 0) == Some(text.repeat(8)),
-            "length {}",
-            text.len()
-        );
+        assert!(rows.text(0, 0) == Some(text.repeat(8)), "length {}", text.len());
     }
     Ok(())
 }
@@ -72,12 +63,8 @@ fn text_columns_in_flight_sql() -> Result<()> {
     require_dbms!(FlightSql);
     let scanner = Scanner::open()?;
     for repetitions in 1020..1028 {
-        let rows =
-            scanner.odbc_query(&format!("SELECT repeat('0123456789', {repetitions})"), "")?;
-        assert_eq!(
-            rows.text(0, 0).map(|text| text.len()),
-            Some(repetitions * 10)
-        );
+        let rows = scanner.odbc_query(&format!("SELECT repeat('0123456789', {repetitions})"), "")?;
+        assert_eq!(rows.text(0, 0).map(|text| text.len()), Some(repetitions * 10));
     }
     Ok(())
 }
@@ -92,8 +79,7 @@ fn binary_parameters() -> Result<()> {
         _ => "CAST(? AS VARBINARY)",
     };
     let scanner = Scanner::open()?;
-    let statement =
-        scanner.prepare_odbc_query(&format!("SELECT {cast}"), ", params=row(?::BLOB)")?;
+    let statement = scanner.prepare_odbc_query(&format!("SELECT {cast}"), ", params=row(?::BLOB)")?;
     for text in lengths().map(digits) {
         let rows = execute(&statement, &[&text])?;
         assert!(

@@ -26,19 +26,11 @@ pub fn create_table_statement(options: &CopyOptions, columns: &[SourceColumn]) -
             ))
         })
         .collect::<Result<_>>()?;
-    Ok(format!(
-        "CREATE TABLE {} (\n{})",
-        options.table,
-        lines(&definitions)
-    ))
+    Ok(format!("CREATE TABLE {} (\n{})", options.table, lines(&definitions)))
 }
 
 /// The statement that inserts `rows` rows, with a parameter for each value.
-pub fn insert_statement(
-    options: &CopyOptions,
-    columns: &[SourceColumn],
-    rows: usize,
-) -> Result<String> {
+pub fn insert_statement(options: &CopyOptions, columns: &[SourceColumn], rows: usize) -> Result<String> {
     if !options.batch_query.is_empty() {
         let is_single = rows == 1 && !options.single_query.is_empty();
         return Ok(if is_single {
@@ -50,10 +42,7 @@ pub fn insert_statement(
     }
 
     let table = &options.table;
-    let names: Vec<String> = columns
-        .iter()
-        .map(|column| column.quoted_name(options))
-        .collect();
+    let names: Vec<String> = columns.iter().map(|column| column.quoted_name(options)).collect();
     let row = format!("({})", vec!["?"; columns.len()].join(","));
     let dummy_table = &options.dummy_table;
 
@@ -70,12 +59,7 @@ pub fn insert_statement(
         let values: Vec<String> = columns
             .iter()
             .zip(&names)
-            .map(|(column, name)| {
-                Ok(format!(
-                    "CAST (? AS {}) AS {name}",
-                    column.column_type(options)?
-                ))
-            })
+            .map(|(column, name)| Ok(format!("CAST (? AS {}) AS {name}", column.column_type(options)?)))
             .collect::<Result<_>>()?;
         // Each value ends with a space.
         let mut select = values.join(", ");
@@ -88,9 +72,7 @@ pub fn insert_statement(
             format!("FROM {dummy_table}")
         };
         let selects = vec![format!("SELECT {select}{from}\n"); rows].join("UNION ALL\n");
-        return Ok(format!(
-            "INSERT INTO {table} SELECT * FROM (\n{selects}) AS a"
-        ));
+        return Ok(format!("INSERT INTO {table} SELECT * FROM (\n{selects}) AS a"));
     }
     Ok(format!(
         "INSERT INTO {table} (\n{}) VALUES\n{}",

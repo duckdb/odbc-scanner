@@ -14,9 +14,7 @@ use crate::{
     decimal::MAX_PRECISION,
     odbc::{
         Statement,
-        vendor::{
-            SQL_DB2_BLOB, SQL_DB2_CLOB, SQL_DB2_DBCLOB, SQL_SS_TIME2, SQL_SS_TIMESTAMPOFFSET,
-        },
+        vendor::{SQL_DB2_BLOB, SQL_DB2_CLOB, SQL_DB2_DBCLOB, SQL_SS_TIME2, SQL_SS_TIMESTAMPOFFSET},
     },
     quirks::Quirks,
 };
@@ -85,16 +83,13 @@ impl OdbcType {
             SQL_REAL => ColumnKind::F32,
             SQL_DOUBLE | SQL_FLOAT => ColumnKind::F64,
             SQL_DECIMAL | SQL_NUMERIC => ColumnKind::Decimal,
-            SQL_CHAR | SQL_VARCHAR | SQL_LONGVARCHAR | SQL_WCHAR | SQL_WVARCHAR
-            | SQL_WLONGVARCHAR => ColumnKind::Text,
+            SQL_CHAR | SQL_VARCHAR | SQL_LONGVARCHAR | SQL_WCHAR | SQL_WVARCHAR | SQL_WLONGVARCHAR => ColumnKind::Text,
             SQL_BINARY | SQL_VARBINARY | SQL_LONGVARBINARY => ColumnKind::Blob,
             SQL_GUID => ColumnKind::Uuid,
             SQL_TYPE_DATE => ColumnKind::Date,
             SQL_TYPE_TIME => ColumnKind::Time,
             SQL_SS_TIME2 => ColumnKind::TimeWithFraction,
-            SQL_TYPE_TIMESTAMP if quirks.timestamp_columns_as_timestamp_ns => {
-                ColumnKind::TimestampNs
-            }
+            SQL_TYPE_TIMESTAMP if quirks.timestamp_columns_as_timestamp_ns => ColumnKind::TimestampNs,
             SQL_TYPE_TIMESTAMP => ColumnKind::Timestamp,
             SQL_SS_TIMESTAMPOFFSET => ColumnKind::TimestampWithOffset,
             _ => return None,
@@ -108,8 +103,7 @@ impl OdbcType {
             (Ok(SQL_DB2_CLOB), "CLOB") => SQL_LONGVARCHAR,
             (Ok(SQL_DB2_DBCLOB), "DBCLOB") => SQL_WLONGVARCHAR,
             (Ok(SQL_TYPE_TIMESTAMP), "DATE")
-                if quirks.timestamp_columns_with_typename_date_as_date
-                    && self.verbose_code == SQL_DATE.into() =>
+                if quirks.timestamp_columns_with_typename_date_as_date && self.verbose_code == SQL_DATE.into() =>
             {
                 SQL_TYPE_DATE
             }
@@ -139,9 +133,9 @@ impl fmt::Display for OdbcType {
 impl Column {
     /// Describes the result columns of a prepared or executed statement.
     pub fn describe_all(statement: &Statement, query: &str) -> Result<Vec<Self>> {
-        let count = statement.column_count().map_err(|ret| {
-            statement.error(format!("'SQLNumResultCols' failed, query: '{query}'"), ret)
-        })?;
+        let count = statement
+            .column_count()
+            .map_err(|ret| statement.error(format!("'SQLNumResultCols' failed, query: '{query}'"), ret))?;
         let describer = Describer {
             statement,
             query,
@@ -201,8 +195,7 @@ impl Describer<'_> {
         let name = self.text(index, SQL_DESC_NAME, "SQL_DESC_NAME")?;
         let verbose_code = self.number(index, SQL_DESC_TYPE, "SQL_DESC_TYPE", -1)?;
         let code = self.number(index, SQL_DESC_CONCISE_TYPE, "SQL_DESC_CONCISE_TYPE", -1)?;
-        let is_unsigned =
-            self.number(index, SQL_DESC_UNSIGNED, "SQL_DESC_UNSIGNED", -1)? == SQL_TRUE.into();
+        let is_unsigned = self.number(index, SQL_DESC_UNSIGNED, "SQL_DESC_UNSIGNED", -1)? == SQL_TRUE.into();
         let type_name = self.text(index, SQL_DESC_TYPE_NAME, "SQL_DESC_TYPE_NAME")?;
 
         let mut odbc_type = OdbcType {
@@ -214,8 +207,7 @@ impl Describer<'_> {
             source_precision: 0,
         };
         if code == SQL_DECIMAL.into() || code == SQL_NUMERIC.into() {
-            odbc_type.source_precision =
-                self.number(index, SQL_DESC_PRECISION, "SQL_DESC_PRECISION", 0)?;
+            odbc_type.source_precision = self.number(index, SQL_DESC_PRECISION, "SQL_DESC_PRECISION", 0)?;
             let scale = self.number(index, SQL_DESC_SCALE, "SQL_DESC_SCALE", -1)?;
             odbc_type.decimal = self.decimal_signature(index, odbc_type.source_precision, scale)?;
         }
@@ -224,12 +216,7 @@ impl Describer<'_> {
 
     /// The DECIMAL for a column. Unlimited and too large precisions become the widest one; every fetched value is
     /// checked to fit.
-    fn decimal_signature(
-        &self,
-        index: SQLUSMALLINT,
-        precision: SQLLEN,
-        scale: SQLLEN,
-    ) -> Result<DecimalSignature> {
+    fn decimal_signature(&self, index: SQLUSMALLINT, precision: SQLLEN, scale: SQLLEN) -> Result<DecimalSignature> {
         let width = match u8::try_from(precision) {
             Ok(width @ 1..=MAX_PRECISION) => width,
             _ => MAX_PRECISION,
@@ -247,13 +234,7 @@ impl Describer<'_> {
         })
     }
 
-    fn number(
-        &self,
-        index: SQLUSMALLINT,
-        field: SQLSMALLINT,
-        field_name: &str,
-        default: SQLLEN,
-    ) -> Result<SQLLEN> {
+    fn number(&self, index: SQLUSMALLINT, field: SQLSMALLINT, field_name: &str, default: SQLLEN) -> Result<SQLLEN> {
         self.statement
             .column_number(index, field, default)
             .map_err(|ret| self.error(index, field_name, ret))

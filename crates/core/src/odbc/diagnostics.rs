@@ -20,11 +20,7 @@ pub struct Diagnostics {
 impl Diagnostics {
     /// # Safety
     /// `handle` must be a live handle of `handle_type`.
-    pub unsafe fn read(
-        manager: &DriverManager,
-        handle_type: SQLSMALLINT,
-        handle: SQLHANDLE,
-    ) -> Self {
+    pub unsafe fn read(manager: &DriverManager, handle_type: SQLSMALLINT, handle: SQLHANDLE) -> Self {
         let mut diagnostics = Self {
             state: String::new(),
             native_error: -1,
@@ -53,9 +49,7 @@ impl Diagnostics {
                 break;
             }
             // A longer message was cut to the buffer, which ends with a NUL then.
-            let length = usize::try_from(length)
-                .unwrap_or(0)
-                .min(MESSAGE_CAPACITY - 1);
+            let length = usize::try_from(length).unwrap_or(0).min(MESSAGE_CAPACITY - 1);
             diagnostics.state = narrow(&state[..STATE_LENGTH]);
             diagnostics.native_error = native_error;
             diagnostics.message.push_str(&narrow(&message[..length]));

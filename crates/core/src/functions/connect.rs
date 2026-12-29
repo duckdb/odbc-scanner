@@ -5,10 +5,7 @@ use duckdb_neo::{
     connection::{Context, FunctionRegistrar},
     data_chunk::VectorCollection,
     logical_type::LogicalTypeID,
-    scalar::{
-        ScalarBindCallbacks, ScalarBindInput, ScalarCallbacks, ScalarExecInput,
-        ScalarFunctionBuilder,
-    },
+    scalar::{ScalarBindCallbacks, ScalarBindInput, ScalarCallbacks, ScalarExecInput, ScalarFunctionBuilder},
     signature::{FunctionDocumentationBuilder, FunctionParameter, SignatureBuilder},
     types::Any,
     vector::{Unknown, Vector},
@@ -28,7 +25,10 @@ pub fn register<C: FunctionRegistrar>(link: &C) -> Result<()> {
             "Opens an ODBC connection and returns its id. Takes a connection string, then an access token or a user \
              name and a password, then a map of connection attributes, all but the first optional.",
         )
-        .add_example("", "odbc_connect('Driver={Oracle Driver};DBQ=//127.0.0.1:1521/XE;UID=scott;PWD=tiger;')")
+        .add_example(
+            "",
+            "odbc_connect('Driver={Oracle Driver};DBQ=//127.0.0.1:1521/XE;UID=scott;PWD=tiger;')",
+        )
         .add_category(CATEGORY);
     let signature = SignatureBuilder::new()
         .param(FunctionParameter::vararg::<Any>("args"))
@@ -81,16 +81,13 @@ fn open(arguments: &mut VectorCollection) -> Result<Connection> {
         )));
     }
 
-    let mut url: String =
-        first_row(arguments, 0)?.ok_or_else(|| null_argument("connection string"))?;
+    let mut url: String = first_row(arguments, 0)?.ok_or_else(|| null_argument("connection string"))?;
     let mut access_token = String::new();
     match text_count {
         2 => access_token = first_row(arguments, 1)?.unwrap_or_default(),
         3 => {
-            let username: String =
-                first_row(arguments, 1)?.ok_or_else(|| null_argument("username"))?;
-            let password: String =
-                first_row(arguments, 2)?.ok_or_else(|| null_argument("password"))?;
+            let username: String = first_row(arguments, 1)?.ok_or_else(|| null_argument("username"))?;
+            let password: String = first_row(arguments, 2)?.ok_or_else(|| null_argument("password"))?;
             url = with_credentials(url, &username, &password)?;
         }
         _ => {}
@@ -121,9 +118,7 @@ fn with_credentials(mut url: String, username: &str, password: &str) -> Result<S
 }
 
 /// The attributes in the last argument, or `None` when that is not a MAP.
-fn connection_attributes(
-    arguments: &mut VectorCollection,
-) -> Result<Option<Vec<ConnectionAttribute>>> {
+fn connection_attributes(arguments: &mut VectorCollection) -> Result<Option<Vec<ConnectionAttribute>>> {
     let count = arguments.col_count();
     if count <= 1 {
         return Ok(None);
@@ -146,11 +141,8 @@ fn connection_attributes(
         ));
     }
 
-    let null_entry = || {
-        Error::invalid_input(
-            "'odbc_connect' error: specified connection attribute map entries must not be NULL",
-        )
-    };
+    let null_entry =
+        || Error::invalid_input("'odbc_connect' error: specified connection attribute map entries must not be NULL");
     if map.is_null()? {
         return Err(null_entry());
     }
@@ -172,10 +164,7 @@ fn connection_attributes(
 /// The types of the keys and values of a MAP vector.
 fn entry_types(map: &Vector<'_, Unknown>) -> Result<(LogicalTypeID, LogicalTypeID)> {
     let missing = || Error::internal("a MAP vector has no keys and values");
-    let entries = map
-        .children()
-        .ok_or_else(missing)?
-        .get_untyped_vector_at(0)?;
+    let entries = map.children().ok_or_else(missing)?.get_untyped_vector_at(0)?;
     let fields = entries.children().ok_or_else(missing)?;
     Ok((
         type_id(fields.get_untyped_vector_at(0)?.logical_type())?,

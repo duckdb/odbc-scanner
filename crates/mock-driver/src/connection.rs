@@ -11,8 +11,8 @@ use crate::{
     handle::{Completion, Failure, OdbcHandle, Outcome, lock},
     journal::Journal,
     names::{
-        SQL_COPT_SS_ACCESS_TOKEN, SQL_COPT_SS_TXN_ISOLATION, completion_name,
-        connection_attribute_name, is_connection_attribute,
+        SQL_COPT_SS_ACCESS_TOKEN, SQL_COPT_SS_TXN_ISOLATION, completion_name, connection_attribute_name,
+        is_connection_attribute,
     },
     script::{Behaviour, Call, Diagnostic, Effect, Function, Rule, Target, parse_behaviour},
 };
@@ -86,10 +86,7 @@ pub struct Adjustment {
 }
 
 /// Runs the call past the rules, the first one that fails it wins.
-pub fn apply_rules<'a>(
-    rules: impl IntoIterator<Item = &'a Arc<Rule>>,
-    call: &Call,
-) -> Result<Adjustment, Failure> {
+pub fn apply_rules<'a>(rules: impl IntoIterator<Item = &'a Arc<Rule>>, call: &Call) -> Result<Adjustment, Failure> {
     let mut adjustment = Adjustment::default();
     for rule in rules {
         if !rule.applies_to(call) {
@@ -176,10 +173,7 @@ impl Connection {
                     "DRIVER_NAME" => state.driver_name = value,
                     "DEFINE" => {
                         let behaviour = parse_behaviour(&value).map_err(|error| {
-                            Diagnostic::new(
-                                "HY000",
-                                format!("[Mock] Invalid DEFINE option: {error}"),
-                            )
+                            Diagnostic::new("HY000", format!("[Mock] Invalid DEFINE option: {error}"))
                         })?;
                         state.rules.extend(behaviour.rules);
                     }
@@ -207,12 +201,9 @@ impl Connection {
 
     pub fn end_transaction(&self, completion_type: SQLSMALLINT) -> Outcome {
         if !matches!(completion_type, SQL_COMMIT | SQL_ROLLBACK) {
-            return Err(
-                Diagnostic::new("HY012", "[Mock] Invalid transaction operation code").into(),
-            );
+            return Err(Diagnostic::new("HY012", "[Mock] Invalid transaction operation code").into());
         }
-        self.journal
-            .record("SQLEndTran", completion_name(completion_type));
+        self.journal.record("SQLEndTran", completion_name(completion_type));
         self.check(&Call::new(Function::EndTran).argument(completion_type))
     }
 
@@ -227,9 +218,7 @@ impl Connection {
         );
         let completion = self.check(&Call::new(Function::SetConnectAttr).argument(attribute))?;
         if !is_connection_attribute(attribute) {
-            return Err(
-                Diagnostic::new("HY092", "[Mock] Invalid attribute/option identifier").into(),
-            );
+            return Err(Diagnostic::new("HY092", "[Mock] Invalid attribute/option identifier").into());
         }
         match value {
             AttributeValue::AccessToken(token) if token == REJECTED_TOKEN => {
@@ -255,15 +244,9 @@ impl Connection {
     pub fn attribute(&self, attribute: SQLINTEGER) -> Result<(SQLULEN, Completion), Failure> {
         let completion = self.check(&Call::new(Function::GetConnectAttr).argument(attribute))?;
         if !is_connection_attribute(attribute) || attribute == SQL_COPT_SS_ACCESS_TOKEN {
-            return Err(
-                Diagnostic::new("HY092", "[Mock] Invalid attribute/option identifier").into(),
-            );
+            return Err(Diagnostic::new("HY092", "[Mock] Invalid attribute/option identifier").into());
         }
-        let value = lock(&self.state)
-            .attributes
-            .get(&attribute)
-            .copied()
-            .unwrap_or(0);
+        let value = lock(&self.state).attributes.get(&attribute).copied().unwrap_or(0);
         Ok((value, completion))
     }
 
@@ -276,18 +259,12 @@ impl Connection {
             SQL_DBMS_VER | SQL_DRIVER_VER => Info::Text("01.00.0000".to_owned()),
             SQL_DRIVER_ODBC_VER => Info::Text("03.52".to_owned()),
             SQL_IDENTIFIER_QUOTE_CHAR => Info::Text("\"".to_owned()),
-            SQL_CURSOR_COMMIT_BEHAVIOR | SQL_CURSOR_ROLLBACK_BEHAVIOR => {
-                Info::Short(SQL_CB_PRESERVE)
-            }
+            SQL_CURSOR_COMMIT_BEHAVIOR | SQL_CURSOR_ROLLBACK_BEHAVIOR => Info::Short(SQL_CB_PRESERVE),
             SQL_TXN_CAPABLE => Info::Short(SQL_TC_ALL),
             SQL_MAX_CONCURRENT_ACTIVITIES | SQL_MAX_DRIVER_CONNECTIONS => Info::Short(0),
-            SQL_GETDATA_EXTENSIONS => {
-                Info::Long(SQL_GD_ANY_COLUMN | SQL_GD_ANY_ORDER | SQL_GD_BOUND)
-            }
+            SQL_GETDATA_EXTENSIONS => Info::Long(SQL_GD_ANY_COLUMN | SQL_GD_ANY_ORDER | SQL_GD_BOUND),
             _ => {
-                return Err(
-                    Diagnostic::new("HY096", "[Mock] Information type out of range").into(),
-                );
+                return Err(Diagnostic::new("HY096", "[Mock] Information type out of range").into());
             }
         };
         Ok((info, completion))
@@ -342,17 +319,13 @@ mod tests {
         let expected = expected.map(|(key, value)| (key.to_owned(), value.to_owned()));
         assert_eq!(options("Driver={x};DBMS=Spark SQL;pwd={a}}b;c};"), expected);
         assert_eq!(options(""), []);
-        assert_eq!(
-            options("key={open"),
-            [("KEY".to_owned(), "open".to_owned())]
-        );
+        assert_eq!(options("key={open"), [("KEY".to_owned(), "open".to_owned())]);
     }
 
     #[test]
     fn attributes_are_validated() {
         let connection = Connection::new();
-        let set =
-            |attribute, value| connection.set_attribute(attribute, &AttributeValue::Integer(value));
+        let set = |attribute, value| connection.set_attribute(attribute, &AttributeValue::Integer(value));
         assert!(set(SQL_ATTR_AUTOCOMMIT, 0).is_ok());
         assert_eq!(connection.attribute(SQL_ATTR_AUTOCOMMIT).unwrap().0, 0);
         assert_eq!(set(SQL_ATTR_AUTOCOMMIT, 2).unwrap_err().0[0].state, "HY024");
@@ -364,15 +337,9 @@ mod tests {
         let connection = Connection::new();
         for count in [1, 2] {
             let behaviour = parse_behaviour(&format!("COUNT {count}")).unwrap();
-            connection.define(
-                &Target::StatementsStartingWith("INSERT".to_owned()),
-                &behaviour,
-            );
+            connection.define(&Target::StatementsStartingWith("INSERT".to_owned()), &behaviour);
         }
-        assert_eq!(
-            connection.definition("INSERT INTO t").unwrap().row_count,
-            Some(2)
-        );
+        assert_eq!(connection.definition("INSERT INTO t").unwrap().row_count, Some(2));
         assert!(connection.definition("DELETE").is_none());
         connection.undefine();
         assert!(connection.definition("INSERT INTO t").is_none());

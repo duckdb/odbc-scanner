@@ -54,9 +54,7 @@ impl SourceReader {
             path => StorageLocation::OnDisk(path.to_owned()),
         };
         let instance = Environment::new()?.open(location)?;
-        instance
-            .config()?
-            .set_text("threads", "1", SettingScope::Default)?;
+        instance.config()?.set_text("threads", "1", SettingScope::Default)?;
         let connection = Box::new(instance.connect()?);
 
         for (index, query) in options.preparation.iter().enumerate() {
@@ -140,18 +138,14 @@ impl SourceReader {
         self.result = None;
         self.chunks = 0;
         self.current_query = if self.limit > 0 {
-            format!(
-                "{}\nLIMIT {} OFFSET {}",
-                self.query, self.limit, self.offset
-            )
+            format!("{}\nLIMIT {} OFFSET {}", self.query, self.limit, self.offset)
         } else {
             self.query.clone()
         };
         let connection: *const Connection = &*self.connection;
         // SAFETY: the connection is boxed, never replaced, and dropped after the result.
         let connection: &'static Connection = unsafe { &*connection };
-        let result =
-            run_all(connection, &self.current_query).map_err(|error| self.query_error(error))?;
+        let result = run_all(connection, &self.current_query).map_err(|error| self.query_error(error))?;
         self.result = Some(OpenResult(result));
         self.offset += self.limit;
         Ok(())
@@ -193,11 +187,7 @@ fn source_columns(result: &QueryResult<'_>) -> Result<Vec<SourceColumn>> {
             let decimal = (type_id == LogicalTypeID::Decimal)
                 .then(|| DecimalSignature::from_logical_type(&logical_type))
                 .transpose()?;
-            Ok(SourceColumn {
-                name,
-                type_id,
-                decimal,
-            })
+            Ok(SourceColumn { name, type_id, decimal })
         })
         .collect()
 }

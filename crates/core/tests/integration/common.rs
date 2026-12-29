@@ -12,9 +12,7 @@ use duckdb_neo::{
     query_result::QueryResult,
     schema::Schema,
     statement::PreparedStatement,
-    types::{
-        BlobValue, DateValue, DecimalValue, HugeDecimal, LongDecimal, ShortDecimal, WordDecimal,
-    },
+    types::{BlobValue, DateValue, DecimalValue, HugeDecimal, LongDecimal, ShortDecimal, WordDecimal},
     vector::ReadableNativeElement,
 };
 
@@ -57,9 +55,7 @@ impl Dbms {
     /// Returns `None` without `ODBC_CONN_STRING`, and panics when its driver is unknown.
     pub fn configured() -> Option<Self> {
         let conn_string = env::var("ODBC_CONN_STRING").ok()?;
-        let driver = DRIVERS
-            .iter()
-            .find(|(driver, _)| conn_string.contains(driver));
+        let driver = DRIVERS.iter().find(|(driver, _)| conn_string.contains(driver));
         match driver {
             Some((_, dbms)) => Some(*dbms),
             None => panic!("ODBC_CONN_STRING names no known driver, known are: {DRIVERS:?}"),
@@ -95,11 +91,7 @@ impl Dbms {
     }
 
     pub fn select_bigint(self, value: &str, alias: &str) -> String {
-        format!(
-            "SELECT {}{}",
-            self.cast_bigint(value, alias),
-            self.dual_clause()
-        )
+        format!("SELECT {}{}", self.cast_bigint(value, alias), self.dual_clause())
     }
 
     /// `value` is a `?` or the text of a date.
@@ -110,11 +102,7 @@ impl Dbms {
             (Dbms::Informix, date) => format!("('{date}'::DATETIME YEAR TO DAY)::DATE"),
             (_, date) => format!("'{date}'"),
         };
-        format!(
-            "SELECT {}{}",
-            self.cast(&value, "DATE", alias),
-            self.dual_clause()
-        )
+        format!("SELECT {}{}", self.cast(&value, "DATE", alias), self.dual_clause())
     }
 
     pub fn cast_decimal(self, value: &str, precision: u8, scale: u8, alias: &str) -> String {
@@ -222,10 +210,7 @@ pub struct Scanner {
 impl Scanner {
     pub fn open() -> Result<Self> {
         let (instance, connection) = open_instance()?;
-        let scanner = Self {
-            connection,
-            instance,
-        };
+        let scanner = Self { connection, instance };
         scanner.reconnect()?;
         Ok(scanner)
     }
@@ -233,10 +218,7 @@ impl Scanner {
     /// Sets the variable `conn` to a new ODBC connection.
     pub fn reconnect(&self) -> Result<()> {
         let conn_string = env::var("ODBC_CONN_STRING").expect("checked by require_dbms");
-        let sql = format!(
-            "SET VARIABLE conn = odbc_connect('{}')",
-            quoted(&conn_string)
-        );
+        let sql = format!("SET VARIABLE conn = odbc_connect('{}')", quoted(&conn_string));
         self.connection.execute(sql, Parameters::None).map(drop)
     }
 
@@ -264,18 +246,13 @@ impl Scanner {
     }
 
     /// Prepares a call of `odbc_query`.
-    pub fn prepare_odbc_query(
-        &self,
-        remote_sql: &str,
-        options: &str,
-    ) -> Result<PreparedStatement<'_>> {
+    pub fn prepare_odbc_query(&self, remote_sql: &str, options: &str) -> Result<PreparedStatement<'_>> {
         self.connection
             .prepare(Self::odbc_query_sql(remote_sql, options), false)
     }
 
     pub fn close(&self) -> Result<()> {
-        self.query("SELECT odbc_close(getvariable('conn'))")
-            .map(drop)
+        self.query("SELECT odbc_close(getvariable('conn'))").map(drop)
     }
 }
 
@@ -322,10 +299,7 @@ impl Rows {
     }
 
     pub fn len(&self) -> usize {
-        self.chunks
-            .iter()
-            .map(|chunk| chunk.row_count().unwrap())
-            .sum()
+        self.chunks.iter().map(|chunk| chunk.row_count().unwrap()).sum()
     }
 
     pub fn type_name(&self, column: usize) -> String {
@@ -333,12 +307,7 @@ impl Rows {
     }
 
     #[track_caller]
-    fn read<T, R>(
-        &self,
-        column: usize,
-        row: usize,
-        convert: impl FnOnce(T::Ref<'_>) -> R,
-    ) -> Option<R>
+    fn read<T, R>(&self, column: usize, row: usize, convert: impl FnOnce(T::Ref<'_>) -> R) -> Option<R>
     where
         T: ReadableNativeElement,
     {

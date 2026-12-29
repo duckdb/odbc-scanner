@@ -1,6 +1,9 @@
 use std::{
     ptr::null_mut,
-    sync::{Arc, Mutex, PoisonError, Weak},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use duckdb_neo::{Error, Result};
@@ -50,9 +53,12 @@ type CallResult<T> = std::result::Result<T, SQLRETURN>;
 
 const ATTRIBUTE_CAPACITY: usize = 1024;
 
-/// A statement handle that its connection or another thread may free or cancel.
+/// A statement handle. Its connection frees it, since drivers do not expect a statement to be freed while another
+/// thread uses the connection.
 pub(crate) struct StatementHandle {
     manager: &'static DriverManager,
+    /// Nobody will use the statement anymore.
+    abandoned: AtomicBool,
     /// Null once freed. The lock keeps a cancellation from another thread off a handle that is being freed.
     handle: Mutex<SQLHSTMT>,
 }
@@ -78,6 +84,11 @@ impl StatementHandle {
         SQL_SUCCEEDED(unsafe { self.manager.SQLCancelHandle(SQL_HANDLE_STMT, *handle) })
     }
 
+    pub(crate) fn is_abandoned(&self) -> bool {
+        self.abandoned.load(Ordering::Acquire)
+    }
+
+    /// To be called only while nothing else uses the connection.
     pub(crate) fn free(&self) {
         let mut handle = self.handle.lock().unwrap_or_else(PoisonError::into_inner);
         if handle.is_null() {
@@ -92,13 +103,7 @@ impl StatementHandle {
     }
 }
 
-impl Drop for StatementHandle {
-    fn drop(&mut self) {
-        self.free();
-    }
-}
-
-/// An ODBC statement. Its handle is freed with it or with its connection, whichever goes first.
+/// An ODBC statement of a connection.
 pub struct Statement(Arc<StatementHandle>);
 
 /// How a parameter is bound, see `SQLBindParameter`.
@@ -129,12 +134,9 @@ pub struct DataPart {
 
 impl Statement {
     /// # Safety
-    /// `connection` must be a live, connected handle that frees the statement, through [`Self::downgrade`],
-    /// before it disconnects.
-    pub(crate) unsafe fn allocate(
-        manager: &'static DriverManager,
-        connection: SQLHDBC,
-    ) -> Result<Self> {
+    /// `connection` must be a live, connected handle whose owner frees the statement, through [`Self::handle`], before
+    /// it disconnects.
+    pub(crate) unsafe fn allocate(manager: &'static DriverManager, connection: SQLHDBC) -> Result<Self> {
         let mut handle = null_mut();
         // SAFETY: the caller guarantees the connection; `handle` receives the new statement.
         let ret = unsafe { manager.SQLAllocHandle(SQL_HANDLE_STMT, connection, &mut handle) };
@@ -145,12 +147,18 @@ impl Statement {
         }
         Ok(Self(Arc::new(StatementHandle {
             manager,
+            abandoned: AtomicBool::new(false),
             handle: Mutex::new(handle),
         })))
     }
 
-    pub(crate) fn downgrade(&self) -> Weak<StatementHandle> {
-        Arc::downgrade(&self.0)
+    pub(crate) fn handle(&self) -> &Arc<StatementHandle> {
+        &self.0
+    }
+
+    /// Lets the connection free the handle.
+    pub(crate) fn abandon(&self) {
+        self.0.abandoned.store(true, Ordering::Release);
     }
 
     pub fn diagnostics(&self) -> Diagnostics {
@@ -160,10 +168,7 @@ impl Statement {
 
     /// An error for a call on this statement that returned `ret`.
     pub fn error(&self, what: impl std::fmt::Display, ret: SQLRETURN) -> Error {
-        Error::invalid_input(format!(
-            "{what}, return: {ret}, diagnostics: '{}'",
-            self.diagnostics()
-        ))
+        Error::invalid_input(format!("{what}, return: {ret}, diagnostics: '{}'", self.diagnostics()))
     }
 
     // SAFETY of the calls below: a freed statement passes null, which the driver manager rejects with
@@ -173,22 +178,14 @@ impl Statement {
         let mut text = WideText::new(text);
         let length = text.len() as SQLINTEGER;
         // SAFETY: see above.
-        check(unsafe {
-            self.0
-                .manager
-                .SQLPrepareW(self.0.raw(), text.as_mut_ptr(), length)
-        })
+        check(unsafe { self.0.manager.SQLPrepareW(self.0.raw(), text.as_mut_ptr(), length) })
     }
 
     pub fn execute_direct(&self, text: &str) -> CallResult<()> {
         let mut text = WideText::new(text);
         let length = text.len() as SQLINTEGER;
         // SAFETY: see above.
-        check(unsafe {
-            self.0
-                .manager
-                .SQLExecDirectW(self.0.raw(), text.as_mut_ptr(), length)
-        })
+        check(unsafe { self.0.manager.SQLExecDirectW(self.0.raw(), text.as_mut_ptr(), length) })
     }
 
     /// Executes the prepared statement. A searched update that changes no row succeeds as well.
@@ -262,12 +259,7 @@ impl Statement {
     }
 
     /// Reads a numeric column attribute. `default` stays when the driver sets nothing.
-    pub fn column_number(
-        &self,
-        column: SQLUSMALLINT,
-        field: SQLSMALLINT,
-        default: SQLLEN,
-    ) -> CallResult<SQLLEN> {
+    pub fn column_number(&self, column: SQLUSMALLINT, field: SQLSMALLINT, default: SQLLEN) -> CallResult<SQLLEN> {
         let mut number = default;
         // SAFETY: see above; the driver takes no text buffer.
         let ret = unsafe {
@@ -330,13 +322,9 @@ impl Statement {
     }
 
     /// # Safety
-    /// The value and the indicator must stay at their addresses until the column is bound again or the statement is
-    /// freed.
-    pub unsafe fn bind_column(
-        &self,
-        column: SQLUSMALLINT,
-        binding: ColumnBinding,
-    ) -> CallResult<()> {
+    /// The value and the indicator must stay at their addresses for as long as [`Self::fetch`] is called, or until the
+    /// column is bound again.
+    pub unsafe fn bind_column(&self, column: SQLUSMALLINT, binding: ColumnBinding) -> CallResult<()> {
         // SAFETY: the caller guarantees the buffers.
         check(unsafe {
             self.0.manager.SQLBindCol(
@@ -353,8 +341,8 @@ impl Statement {
     /// Binds an input parameter whose size is in `indicator`.
     ///
     /// # Safety
-    /// `indicator` must be valid. It and the value must stay at their addresses until the parameter is bound again,
-    /// [`Self::reset_parameters`] is called or the statement is freed.
+    /// `indicator` must be valid. It and the value must stay at their addresses for as long as [`Self::execute`] is
+    /// called, or until the parameter is bound again or [`Self::reset_parameters`] is called.
     pub unsafe fn bind_parameter(
         &self,
         parameter: SQLUSMALLINT,
@@ -363,11 +351,7 @@ impl Statement {
     ) -> CallResult<()> {
         // SAFETY: the caller guarantees the buffers.
         check(unsafe {
-            let length = if binding.value.is_null() {
-                0
-            } else {
-                *indicator
-            };
+            let length = if binding.value.is_null() { 0 } else { *indicator };
             self.0.manager.SQLBindParameter(
                 self.0.raw(),
                 parameter,

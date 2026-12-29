@@ -28,14 +28,8 @@ impl Environment {
 
         let environment = Self { manager, handle };
         // SAFETY: the version is an integer attribute, passed in place of a pointer.
-        let ret = unsafe {
-            manager.SQLSetEnvAttr(
-                handle,
-                SQL_ATTR_ODBC_VERSION,
-                SQL_OV_ODBC3 as usize as SQLPOINTER,
-                0,
-            )
-        };
+        let ret =
+            unsafe { manager.SQLSetEnvAttr(handle, SQL_ATTR_ODBC_VERSION, SQL_OV_ODBC3 as usize as SQLPOINTER, 0) };
         if !SQL_SUCCEEDED(ret) {
             return Err(environment.error("'SQLSetEnvAttr' failed", ret));
         }
@@ -54,9 +48,7 @@ impl Environment {
     pub fn error(&self, what: &str, ret: SQLRETURN) -> Error {
         // SAFETY: the handle is live.
         let diagnostics = unsafe { Diagnostics::read(self.manager, SQL_HANDLE_ENV, self.handle) };
-        Error::invalid_input(format!(
-            "{what}, return: {ret}, diagnostics: '{diagnostics}'"
-        ))
+        Error::invalid_input(format!("{what}, return: {ret}, diagnostics: '{diagnostics}'"))
     }
 }
 

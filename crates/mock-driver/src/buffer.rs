@@ -53,10 +53,7 @@ pub unsafe fn write_value(
 ) -> Result<Written, Diagnostic> {
     let invalid_length = || Diagnostic::new("HY090", "[Mock] Invalid string or buffer length");
     if target.is_null() {
-        return Err(Diagnostic::new(
-            "HY009",
-            "[Mock] Invalid use of null pointer",
-        ));
+        return Err(Diagnostic::new("HY009", "[Mock] Invalid use of null pointer"));
     }
     let capacity = usize::try_from(buffer_length).map_err(|_| invalid_length())?;
     let rest = encoded.bytes.get(offset..).unwrap_or_default();
@@ -93,11 +90,7 @@ pub unsafe fn write_value(
 /// # Safety
 ///
 /// `target` must be null or valid for writes of `size` bytes.
-pub unsafe fn write_text(
-    text: &str,
-    target: SQLPOINTER,
-    size: SQLSMALLINT,
-) -> Result<(SQLSMALLINT, bool), Diagnostic> {
+pub unsafe fn write_text(text: &str, target: SQLPOINTER, size: SQLSMALLINT) -> Result<(SQLSMALLINT, bool), Diagnostic> {
     let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_ne_bytes).collect();
     let length = SQLSMALLINT::try_from(bytes.len()).unwrap_or(SQLSMALLINT::MAX - 1);
     if target.is_null() {
@@ -120,10 +113,7 @@ pub unsafe fn write_text(
 /// `text` must be null or valid for reads of `length` characters, or up to a terminator for `SQL_NTS`.
 pub unsafe fn read_text(text: *const SQLWCHAR, length: SQLINTEGER) -> Result<String, Diagnostic> {
     if text.is_null() {
-        return Err(Diagnostic::new(
-            "HY009",
-            "[Mock] Invalid use of null pointer",
-        ));
+        return Err(Diagnostic::new("HY009", "[Mock] Invalid use of null pointer"));
     }
     let count = if length == SQL_NTS {
         // SAFETY: the caller guarantees a terminator.
@@ -131,8 +121,7 @@ pub unsafe fn read_text(text: *const SQLWCHAR, length: SQLINTEGER) -> Result<Str
             .take_while(|index| unsafe { text.add(*index).read() } != 0)
             .count()
     } else {
-        usize::try_from(length)
-            .map_err(|_| Diagnostic::new("HY090", "[Mock] Invalid string or buffer length"))?
+        usize::try_from(length).map_err(|_| Diagnostic::new("HY090", "[Mock] Invalid string or buffer length"))?
     };
     // SAFETY: the caller guarantees `count` readable characters.
     let units = unsafe { std::slice::from_raw_parts(text, count) };
@@ -179,8 +168,7 @@ mod tests {
         };
         let length = SQLLEN::try_from(length).unwrap();
         // SAFETY: the buffer has at least `length` bytes.
-        let written =
-            unsafe { write_value(&encoded, offset, buffer.as_mut_ptr().cast(), length) }.unwrap();
+        let written = unsafe { write_value(&encoded, offset, buffer.as_mut_ptr().cast(), length) }.unwrap();
         (buffer, written)
     }
 

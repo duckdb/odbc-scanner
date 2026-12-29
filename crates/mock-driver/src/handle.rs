@@ -99,10 +99,7 @@ pub fn guard(body: impl FnOnce() -> SQLRETURN) -> SQLRETURN {
 /// # Safety
 ///
 /// As for [`OdbcHandle::from_handle`].
-pub unsafe fn with_handle<T: OdbcHandle>(
-    handle: SQLHANDLE,
-    body: impl FnOnce(&T) -> Outcome,
-) -> SQLRETURN {
+pub unsafe fn with_handle<T: OdbcHandle>(handle: SQLHANDLE, body: impl FnOnce(&T) -> Outcome) -> SQLRETURN {
     guard(|| {
         // SAFETY: the caller guarantees a valid handle.
         let Some(object) = (unsafe { T::from_handle(handle) }) else {

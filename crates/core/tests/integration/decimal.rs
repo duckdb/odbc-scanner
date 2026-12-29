@@ -94,11 +94,7 @@ fn check_bound_parameter(dbms: Dbms, value: i128, width: u8) -> Result<()> {
     let scanner = Scanner::open()?;
     let sql = dbms.select_decimal("?", width, 3, "AS col1");
     let statement = scanner.prepare_odbc_query(&sql, ", params=row(?)")?;
-    check(
-        dbms,
-        execute(&statement, &[&decimal_param(value, width, 3)]),
-        value,
-    );
+    check(dbms, execute(&statement, &[&decimal_param(value, width, 3)]), value);
     Ok(())
 }
 

@@ -8,8 +8,8 @@ use duckdb_neo::{
     data_chunk::DataChunk,
     signature::{FunctionDocumentationBuilder, SignatureBuilder},
     table_function::{
-        DataSourceResult, TableBindInput, TableExecInput, TableFunctionBuilder,
-        TableFunctionCallbacks, TableInitGlobalInput,
+        DataSourceResult, TableBindInput, TableExecInput, TableFunctionBuilder, TableFunctionCallbacks,
+        TableInitGlobalInput,
     },
     types::Map,
 };
@@ -124,9 +124,7 @@ fn read_lengths(environment: &Environment) -> Result<Vec<[usize; 2]>> {
         if ret == SQL_NO_DATA {
             return Ok(lengths);
         }
-        let (Ok(description), Ok(attributes)) =
-            (usize::try_from(description), usize::try_from(attributes))
-        else {
+        let (Ok(description), Ok(attributes)) = (usize::try_from(description), usize::try_from(attributes)) else {
             return Err(environment.error("'SQLDriversW' length failed", ret));
         };
         lengths.push([description, attributes]);
@@ -137,11 +135,7 @@ fn read_lengths(environment: &Environment) -> Result<Vec<[usize; 2]>> {
 fn read_texts(environment: &Environment, lengths: &[[usize; 2]]) -> Result<Option<Vec<Driver>>> {
     let mut drivers = Vec::with_capacity(lengths.len());
     for (index, [description_length, attributes_length]) in lengths.iter().enumerate() {
-        let direction = if index == 0 {
-            SQL_FETCH_FIRST
-        } else {
-            SQL_FETCH_NEXT
-        };
+        let direction = if index == 0 { SQL_FETCH_FIRST } else { SQL_FETCH_NEXT };
         let mut description = vec![0; description_length + 1];
         let mut attributes = vec![0; attributes_length + 1];
         let (mut actual_description, mut actual_attributes) = (0, 0);
@@ -164,9 +158,7 @@ fn read_texts(environment: &Environment, lengths: &[[usize; 2]]) -> Result<Optio
         if !SQL_SUCCEEDED(ret) {
             return Err(environment.error("'SQLDriversW' failed", ret));
         }
-        if actual_description as usize != *description_length
-            || actual_attributes as usize != *attributes_length
-        {
+        if actual_description as usize != *description_length || actual_attributes as usize != *attributes_length {
             return Ok(None);
         }
         drivers.push(Driver {
@@ -211,10 +203,7 @@ mod tests {
             ["Driver:/lib/a.so", "Setup:b"]
         );
         assert_eq!(parse("Driver\0"), ["Driver:INVALID_STRING"]);
-        assert_eq!(
-            parse("=\0x"),
-            ["INVALID_STRING:INVALID_STRING", "x:INVALID_STRING"]
-        );
+        assert_eq!(parse("=\0x"), ["INVALID_STRING:INVALID_STRING", "x:INVALID_STRING"]);
         assert!(parse("\0\0").is_empty());
     }
 }

@@ -90,8 +90,7 @@ impl Number {
         } else if places <= self.scale {
             self.scale -= places;
         } else {
-            self.digits
-                .extend(std::iter::repeat_n('0', places - self.scale));
+            self.digits.extend(std::iter::repeat_n('0', places - self.scale));
             self.scale = 0;
         }
     }
@@ -150,11 +149,7 @@ fn parse_exponent(text: &str) -> Option<i64> {
         return None;
     }
     let digits = digits.trim_start_matches('0');
-    let exponent = if digits.is_empty() {
-        0
-    } else {
-        digits.parse().ok()?
-    };
+    let exponent = if digits.is_empty() { 0 } else { digits.parse().ok()? };
     (exponent <= MAX_EXPONENT).then_some(if negative { -exponent } else { exponent })
 }
 
@@ -190,11 +185,7 @@ mod tests {
     use super::*;
 
     fn decimal(value: i128, width: u8, scale: u8) -> DecimalValue {
-        DecimalValue {
-            value,
-            width,
-            scale,
-        }
+        DecimalValue { value, width, scale }
     }
 
     #[test]
@@ -229,12 +220,7 @@ mod tests {
             ("100.000", 3, 0, 100),
             ("-0.00", 3, 2, 0),
             ("000123", 3, 0, 123),
-            (
-                "99999999999999999999999999999999999999",
-                38,
-                0,
-                10i128.pow(38) - 1,
-            ),
+            ("99999999999999999999999999999999999999", 38, 0, 10i128.pow(38) - 1),
             ("0E-20", 3, 0, 0),
         ];
         for (text, precision, scale, expected) in cases {
@@ -246,8 +232,7 @@ mod tests {
     #[test]
     fn rejects_text_that_is_no_number() {
         for text in [
-            "", " ", "-", "NaN", "Infinity", "1.2.3", "1,2,3", "e5", "1e", "1e+", "1ex",
-            "1e100001", "1.2,3",
+            "", " ", "-", "NaN", "Infinity", "1.2.3", "1,2,3", "e5", "1e", "1e+", "1ex", "1e100001", "1.2,3",
         ] {
             assert_eq!(Number::parse(text), None, "{text}");
         }
@@ -255,9 +240,7 @@ mod tests {
 
     #[test]
     fn never_changes_a_value_to_make_it_fit() {
-        let misfit = |text: &str, precision, scale| {
-            Number::parse(text).unwrap().to_unscaled(precision, scale)
-        };
+        let misfit = |text: &str, precision, scale| Number::parse(text).unwrap().to_unscaled(precision, scale);
         assert_eq!(misfit("1.005", 10, 2), Err(Misfit::Scale));
         assert_eq!(misfit("1000", 3, 0), Err(Misfit::Precision));
         assert_eq!(misfit("10", 3, 2), Err(Misfit::Precision));
@@ -268,10 +251,7 @@ mod tests {
     fn structs_round_trip() {
         for value in [0, 1, -1, 12345, -(10i128.pow(38) - 1)] {
             let numeric = to_struct(&decimal(value, 38, 4));
-            assert_eq!(
-                Number::from_struct(&numeric, 4).to_unscaled(38, 4),
-                Ok(value)
-            );
+            assert_eq!(Number::from_struct(&numeric, 4).to_unscaled(38, 4), Ok(value));
         }
     }
 
@@ -279,14 +259,8 @@ mod tests {
     fn structs_can_have_their_own_scale() {
         let numeric = to_struct(&decimal(15, 38, 0));
         assert_eq!(Number::from_struct(&numeric, 1).to_unscaled(5, 3), Ok(1500));
-        assert_eq!(
-            Number::from_struct(&numeric, -2).to_unscaled(5, 0),
-            Ok(1500)
-        );
-        assert_eq!(
-            Number::from_struct(&numeric, 1).to_unscaled(5, 0),
-            Err(Misfit::Scale)
-        );
+        assert_eq!(Number::from_struct(&numeric, -2).to_unscaled(5, 0), Ok(1500));
+        assert_eq!(Number::from_struct(&numeric, 1).to_unscaled(5, 0), Err(Misfit::Scale));
         assert_eq!(Number::from_struct(&numeric, 3).to_string(), "0.015");
         assert_eq!(Number::from_struct(&numeric, -2).to_string(), "1500");
     }

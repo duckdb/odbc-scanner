@@ -96,11 +96,7 @@ pub struct DataType {
 
 impl DataType {
     pub const fn new(code: SQLSMALLINT, precision: i64, scale: i64) -> Self {
-        Self {
-            code,
-            precision,
-            scale,
-        }
+        Self { code, precision, scale }
     }
 }
 
@@ -121,10 +117,7 @@ impl Column {
         let short_name = full_name.strip_prefix("SQL_").unwrap_or(&full_name);
         Self {
             name: name.into(),
-            type_name: short_name
-                .strip_prefix("TYPE_")
-                .unwrap_or(short_name)
-                .to_owned(),
+            type_name: short_name.strip_prefix("TYPE_").unwrap_or(short_name).to_owned(),
             verbose_type: match code {
                 SQL_TYPE_DATE | SQL_TYPE_TIME | SQL_TYPE_TIMESTAMP => SQL_DATETIME,
                 SQL_INTERVAL_YEAR..=SQL_INTERVAL_MINUTE_TO_SECOND => SQL_INTERVAL,
@@ -279,10 +272,7 @@ impl Call {
     }
 
     pub const fn row(self, row: u64) -> Self {
-        Self {
-            row: Some(row),
-            ..self
-        }
+        Self { row: Some(row), ..self }
     }
 }
 
@@ -302,15 +292,13 @@ impl Rule {
 }
 
 const FIRST_WORDS: &[&str] = &[
-    "BINDINGS", "CLEAR", "COLUMNS", "COUNT", "DEFINE", "EXECUTED", "FAIL", "JOURNAL", "LENGTH",
-    "NO", "PARAMS", "PARTS", "ROW", "ROWS", "SLEEP", "UNDEFINE", "WARN",
+    "BINDINGS", "CLEAR", "COLUMNS", "COUNT", "DEFINE", "EXECUTED", "FAIL", "JOURNAL", "LENGTH", "NO", "PARAMS",
+    "PARTS", "ROW", "ROWS", "SLEEP", "UNDEFINE", "WARN",
 ];
 
 /// Whether the text is meant to be in the command language.
 pub fn is_command(text: &str) -> bool {
-    let first = text
-        .split(|character: char| !character.is_ascii_alphabetic())
-        .next();
+    let first = text.split(|character: char| !character.is_ascii_alphabetic()).next();
     first.is_some_and(|word| FIRST_WORDS.contains(&word))
 }
 
@@ -410,10 +398,7 @@ impl Parser {
         }
     }
 
-    fn separated<T>(
-        &mut self,
-        mut item: impl FnMut(&mut Self) -> ParseResult<T>,
-    ) -> ParseResult<Vec<T>> {
+    fn separated<T>(&mut self, mut item: impl FnMut(&mut Self) -> ParseResult<T>) -> ParseResult<Vec<T>> {
         let mut items = vec![item(self)?];
         while self.accept_symbol(',') {
             items.push(item(self)?);
@@ -452,10 +437,7 @@ impl Parser {
                 break;
             }
         }
-        let widths = [
-            Some(&behaviour.columns),
-            behaviour.executed_columns.as_ref(),
-        ];
+        let widths = [Some(&behaviour.columns), behaviour.executed_columns.as_ref()];
         for rows in &behaviour.rows {
             if !widths
                 .iter()
@@ -510,13 +492,11 @@ impl Parser {
             }
             "SLEEP" => behaviour.sleep = Some(Duration::from_millis(self.integer()?)),
             "FAIL" => {
-                let rule =
-                    self.rule(|parser| parser.separated(Self::diagnostic).map(Effect::Fail))?;
+                let rule = self.rule(|parser| parser.separated(Self::diagnostic).map(Effect::Fail))?;
                 behaviour.rules.push(rule);
             }
             "WARN" => {
-                let rule =
-                    self.rule(|parser| parser.separated(Self::diagnostic).map(Effect::Warn))?;
+                let rule = self.rule(|parser| parser.separated(Self::diagnostic).map(Effect::Warn))?;
                 behaviour.rules.push(rule);
             }
             "LENGTH" => {
@@ -525,9 +505,9 @@ impl Parser {
                 } else {
                     self.integer()?
                 };
-                behaviour.rules.push(
-                    self.conditions(Function::GetData, None, |_| Ok(Effect::Length(length)))?,
-                );
+                behaviour
+                    .rules
+                    .push(self.conditions(Function::GetData, None, |_| Ok(Effect::Length(length)))?);
             }
             _ => return Self::unexpected(Some(Token::Word(word)), "a clause"),
         }
@@ -590,20 +570,19 @@ impl Parser {
         }
     }
 
-    fn rule(
-        &mut self,
-        effect: impl FnOnce(&mut Self) -> ParseResult<Effect>,
-    ) -> ParseResult<Arc<Rule>> {
+    fn rule(&mut self, effect: impl FnOnce(&mut Self) -> ParseResult<Effect>) -> ParseResult<Arc<Rule>> {
         let function = match self.next() {
-            Some(Token::Word(name)) => Function::parse(&name)
-                .ok_or_else(|| SyntaxError(format!("unknown function {name}")))?,
+            Some(Token::Word(name)) => {
+                Function::parse(&name).ok_or_else(|| SyntaxError(format!("unknown function {name}")))?
+            }
             other => return Self::unexpected(other, "a function name"),
         };
         let mut argument = None;
         if self.accept_symbol('(') {
             argument = Some(match self.next() {
-                Some(Token::Word(name)) => names::argument_value(&name)
-                    .ok_or_else(|| SyntaxError(format!("unknown constant {name}")))?,
+                Some(Token::Word(name)) => {
+                    names::argument_value(&name).ok_or_else(|| SyntaxError(format!("unknown constant {name}")))?
+                }
                 Some(Token::Number(text)) => text
                     .parse()
                     .map_err(|_| SyntaxError(format!("invalid argument {text}")))?,
@@ -685,9 +664,7 @@ impl Parser {
                     match value {
                         Value::Text(text) => Ok(Value::Text(text.repeat(count))),
                         Value::Binary(bytes) => Ok(Value::Binary(bytes.repeat(count))),
-                        _ => Err(SyntaxError(
-                            "only text and binary can be repeated".to_owned(),
-                        )),
+                        _ => Err(SyntaxError("only text and binary can be repeated".to_owned())),
                     }
                 }
                 _ => Self::unexpected(Some(Token::Word(word)), "a value"),
@@ -710,11 +687,7 @@ impl Parser {
             .map_err(|_| SyntaxError(format!("{text} is not a 128 bit integer")))?;
         self.expect_symbol(',')?;
         let scale = self.integer()?;
-        let precision = if self.accept_symbol(',') {
-            self.integer()?
-        } else {
-            38
-        };
+        let precision = if self.accept_symbol(',') { self.integer()? } else { 38 };
         self.expect_symbol(')')?;
         Ok(Value::Numeric(SQL_NUMERIC_STRUCT {
             precision,
@@ -739,9 +712,7 @@ mod tests {
 
     #[test]
     fn columns_have_types_and_modifiers() {
-        let parsed = behaviour(
-            "COLUMNS a INTEGER UNSIGNED, \"b c\" DECIMAL(10,-2) NAMED 'NUMBER', c -154 VERBOSE 9",
-        );
+        let parsed = behaviour("COLUMNS a INTEGER UNSIGNED, \"b c\" DECIMAL(10,-2) NAMED 'NUMBER', c -154 VERBOSE 9");
         let [first, second, third] = parsed.columns.try_into().unwrap();
         assert!(first.unsigned);
         assert_eq!(first.data_type, DataType::new(SQL_INTEGER, 0, 0));
@@ -790,9 +761,7 @@ mod tests {
 
     #[test]
     fn rules_match_all_their_conditions() {
-        let parsed = behaviour(
-            "FAIL SQLGetData COLUMN 2 ROW 3 CALL 2 'HY000' -7 'Failed', '01000' 1 'More'",
-        );
+        let parsed = behaviour("FAIL SQLGetData COLUMN 2 ROW 3 CALL 2 'HY000' -7 'Failed', '01000' 1 'More'");
         let rule = &parsed.rules[0];
         let call = Call::new(Function::GetData).column(2).row(3);
         assert!(!rule.applies_to(&Call::new(Function::GetData).column(1).row(3)));
@@ -849,9 +818,7 @@ mod tests {
             parse("DEFINE CONNECTION AS COUNT 1"),
             Ok(Command::Define(Target::Connection, _))
         ));
-        let Ok(Command::Define(Target::StatementsStartingWith(prefix), _)) =
-            parse("DEFINE 'INSERT' AS COUNT 1")
-        else {
+        let Ok(Command::Define(Target::StatementsStartingWith(prefix), _)) = parse("DEFINE 'INSERT' AS COUNT 1") else {
             panic!("not a definition");
         };
         assert_eq!(prefix, "INSERT");
@@ -869,36 +836,18 @@ mod tests {
     #[test]
     fn errors_tell_what_was_expected() {
         assert_eq!(error("COLUMNS a NOTHING"), "unknown type NOTHING");
-        assert_eq!(
-            error("COLUMNS a INTEGER ROW 1"),
-            "expected the end, found ROW"
-        );
-        assert_eq!(
-            error("COLUMNS a INTEGER; ROW 1, 2"),
-            "a row has 2 values for 1 columns"
-        );
+        assert_eq!(error("COLUMNS a INTEGER ROW 1"), "expected the end, found ROW");
+        assert_eq!(error("COLUMNS a INTEGER; ROW 1, 2"), "a row has 2 values for 1 columns");
         assert_eq!(error("ROW d'2020'"), "invalid literal d'2020'");
         assert_eq!(error("ROW num(1)"), "expected ',', found ')'");
-        assert_eq!(
-            error("FAIL SQLNothing 'HY000' 1 'x'"),
-            "unknown function SQLNothing"
-        );
-        assert_eq!(
-            error("FAIL SQLFetch 'HY0' 1 'x'"),
-            "'HY0' is not an SQLSTATE"
-        );
+        assert_eq!(error("FAIL SQLNothing 'HY000' 1 'x'"), "unknown function SQLNothing");
+        assert_eq!(error("FAIL SQLFetch 'HY0' 1 'x'"), "'HY0' is not an SQLSTATE");
         assert_eq!(
             error("FAIL SQLEndTran(NOTHING) 'HY000' 1 'x'"),
             "unknown constant NOTHING"
         );
         assert_eq!(error("SLEEP -1"), "number -1 is not allowed here");
-        assert_eq!(
-            error("PARTS"),
-            "expected KNOWN, UNKNOWN or SINGLE, found the end"
-        );
-        assert_eq!(
-            error("ROW repeat('x', 100000001)"),
-            "more than 100000000 repetitions"
-        );
+        assert_eq!(error("PARTS"), "expected KNOWN, UNKNOWN or SINGLE, found the end");
+        assert_eq!(error("ROW repeat('x', 100000001)"), "more than 100000000 repetitions");
     }
 }

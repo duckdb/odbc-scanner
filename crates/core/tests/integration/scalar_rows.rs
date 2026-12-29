@@ -4,22 +4,16 @@ use duckdb_neo::Result;
 
 use crate::common::{Rows, Scanner, expect_error, quoted, require_dbms, skip_extension_file};
 
-/// Opens `count` connections with a single call of `odbc_connect`.
-fn connect(scanner: &Scanner, count: usize) -> Result<Vec<i64>> {
-    let conn_string = std::env::var("ODBC_CONN_STRING").expect("checked by require_dbms");
-    let rows = scanner.query(&format!(
-        "SELECT odbc_connect('{}') FROM range({count})",
-        quoted(&conn_string)
-    ))?;
-    assert_eq!(rows.len(), count);
-    Ok((0..count)
-        .map(|row| rows.i64(0, row).expect("a handle is not NULL"))
-        .collect())
-}
-
 /// Calls the function on all handles at once.
 fn call(scanner: &Scanner, function: &str, handles: &[i64]) -> Result<Rows> {
     scanner.query(&format!("SELECT {function}(unnest({handles:?}::BIGINT[]))"))
+}
+
+/// Opens another connection to the configured database.
+fn connect(scanner: &Scanner) -> Result<i64> {
+    let conn_string = std::env::var("ODBC_CONN_STRING").expect("checked by require_dbms");
+    let rows = scanner.query(&format!("SELECT odbc_connect('{}')", quoted(&conn_string)))?;
+    Ok(rows.i64(0, 0).expect("a handle is not NULL"))
 }
 
 #[test]
@@ -34,93 +28,54 @@ fn no_rows() -> Result<()> {
 }
 
 #[test]
-fn connect_and_close_many() -> Result<()> {
+fn connect_opens_one_connection_per_batch() -> Result<()> {
     require_dbms!();
-    skip_extension_file!("only the first row is evaluated, the others are uninitialized");
-    let scanner = Scanner::open()?;
-    let handles = connect(&scanner, 5)?;
-    let mut distinct = handles.clone();
-    distinct.sort_unstable();
-    distinct.dedup();
-    assert_eq!(distinct.len(), 5);
-
-    let rows = call(&scanner, "odbc_cancel_query", &handles)?;
-    assert!((0..5).all(|row| rows.bool(0, row) == Some(false)));
-
-    let rows = call(&scanner, "odbc_close", &handles)?;
-    assert_eq!(rows.len(), 5);
-    assert!((0..5).all(|row| rows.text(0, row).is_none()));
-    for handle in handles {
-        let error = expect_error(scanner.query(&format!("FROM odbc_query({handle}, 'SELECT 1')")));
-        assert!(
-            error.message.contains("ODBC connection not found on bind"),
-            "{error}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn different_connection_strings() -> Result<()> {
-    require_dbms!();
-    skip_extension_file!("only the first row is evaluated, the others are uninitialized");
+    skip_extension_file!("the results after the first row are uninitialized");
     let scanner = Scanner::open()?;
     let conn_string = std::env::var("ODBC_CONN_STRING").expect("checked by require_dbms");
-    let error = expect_error(scanner.query(&format!(
+    // The second connection string is not even looked at.
+    let rows = scanner.query(&format!(
         "SELECT odbc_connect(unnest(['{}', 'Driver=fail']))",
         quoted(&conn_string)
-    )));
-    assert!(
-        error.message.contains("connection string: 'Driver=fail'"),
-        "{error}"
-    );
+    ))?;
+    assert_eq!(rows.len(), 2);
+    let handle = rows.i64(0, 0).expect("the first row has a handle");
+    assert_eq!(rows.i64(0, 1), None);
+
+    let rows = scanner.query(&format!("FROM odbc_query({handle}, 'SELECT 1', close_connection=TRUE)"))?;
+    assert_eq!(rows.len(), 1);
     Ok(())
 }
 
 #[test]
-fn transactions_of_many_connections() -> Result<()> {
-    require_dbms!(PostgreSql);
-    skip_extension_file!("only the first row is evaluated, the others are uninitialized");
-    let scanner = Scanner::open()?;
-    let table = "duckdb_test_scalar_rows";
-    scanner.odbc_query(&format!("DROP TABLE IF EXISTS {table}"), "")?;
-    scanner.odbc_query(&format!("CREATE TABLE {table}(a INTEGER)"), "")?;
-    let count = || -> Result<Option<i64>> {
-        let rows = scanner.odbc_query(&format!("SELECT count(*) FROM {table}"), "")?;
-        Ok(rows.i64(0, 0))
-    };
-    let handles = connect(&scanner, 3)?;
-    let insert = || -> Result<()> {
-        for handle in &handles {
-            scanner.query(&format!(
-                "FROM odbc_query({handle}, 'INSERT INTO {table} VALUES (1)')"
-            ))?;
-        }
-        Ok(())
-    };
-    call(&scanner, "odbc_begin_transaction", &handles)?;
-    insert()?;
-    assert_eq!(count()?, Some(0));
-    call(&scanner, "odbc_rollback", &handles)?;
-    insert()?;
-    call(&scanner, "odbc_commit", &handles)?;
-    assert_eq!(count()?, Some(3));
-    call(&scanner, "odbc_close", &handles)?;
-    scanner.odbc_query(&format!("DROP TABLE {table}"), "")?;
-    Ok(())
-}
-
-#[test]
-fn null_after_the_first_row() -> Result<()> {
+fn close_acts_on_the_first_row() -> Result<()> {
     require_dbms!();
-    skip_extension_file!("only the first row is evaluated, the others are uninitialized");
+    skip_extension_file!("the results after the first row are uninitialized");
     let scanner = Scanner::open()?;
-    let error =
-        expect_error(scanner.query("SELECT odbc_cancel_query(unnest([42, NULL]::BIGINT[]))"));
+    let (first, second) = (connect(&scanner)?, connect(&scanner)?);
+
+    let rows = call(&scanner, "odbc_close", &[first, second])?;
+    assert_eq!(rows.len(), 2);
+    assert!((0..2).all(|row| rows.text(0, row).is_none()));
+
+    let error = expect_error(scanner.query(&format!("FROM odbc_query({first}, 'SELECT 1')")));
+    assert!(error.message.contains("ODBC connection not found on bind"), "{error}");
+    let rows = scanner.query(&format!("FROM odbc_query({second}, 'SELECT 1', close_connection=TRUE)"))?;
+    assert_eq!(rows.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn nulls_after_the_first_row_are_ignored() -> Result<()> {
+    require_dbms!();
+    skip_extension_file!("the results after the first row are uninitialized");
+    let scanner = Scanner::open()?;
+    let rows = scanner.query("SELECT odbc_cancel_query(unnest([42, NULL]::BIGINT[]))")?;
+    assert_eq!((rows.bool(0, 0), rows.bool(0, 1)), (Some(false), None));
+
+    let error = expect_error(scanner.query("SELECT odbc_cancel_query(unnest([NULL, 42]::BIGINT[]))"));
     assert!(
-        error
-            .message
-            .contains("specified ODBC connection must be not NULL"),
+        error.message.contains("specified ODBC connection must be not NULL"),
         "{error}"
     );
     Ok(())

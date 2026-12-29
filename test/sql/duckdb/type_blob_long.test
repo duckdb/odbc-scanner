@@ -37,12 +37,12 @@ SELECT a = repeat('\x00\x01\xFF'::BLOB, 100001) FROM odbc_query(getvariable('con
 ----
 true
 
-# empty BLOB parameter is passed as NULL pointer, the driver reads it as NULL
+# an empty BLOB parameter is not NULL
 
-query I
-FROM odbc_query(getvariable('conn'), 'SELECT ?::BLOB', params=row(''::BLOB))
+query II
+SELECT a IS NULL, octet_length(a) FROM odbc_query(getvariable('conn'), 'SELECT ?::BLOB AS a', params=row(''::BLOB))
 ----
-NULL
+false	0
 
 # parameter is bound as SQL_LONGVARBINARY
 

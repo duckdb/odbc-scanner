@@ -56,10 +56,7 @@ fn from_another_connection() -> Result<()> {
     });
     let mut cancelled = 0;
     while !running.is_finished() {
-        assert!(
-            start.elapsed() < Duration::from_secs(20),
-            "the query is not cancelled"
-        );
+        assert!(start.elapsed() < Duration::from_secs(20), "the query is not cancelled");
         thread::sleep(Duration::from_millis(50));
         let rows = query(&other, &format!("SELECT odbc_cancel_query({handle})"))?;
         cancelled += i32::from(rows.bool(0, 0) == Some(true));
@@ -70,9 +67,7 @@ fn from_another_connection() -> Result<()> {
     if dbms == Dbms::PostgreSql {
         let error = expect_error(result);
         assert!(
-            error
-                .message
-                .contains("canceling statement due to user request"),
+            error.message.contains("canceling statement due to user request"),
             "{error}"
         );
     }

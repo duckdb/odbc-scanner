@@ -63,9 +63,7 @@ impl TextFetcher {
 
     /// Reads the rest of a value whose length is known.
     fn read_tail(&mut self, source: Source<'_>, byte_len: SQLLEN) -> Result<usize> {
-        let Source {
-            statement, query, ..
-        } = source;
+        let Source { statement, query, .. } = source;
         // The driver ended the first part with a NUL.
         let head = self.buffer.len() - 1;
         let length = self.units(byte_len, query)?;
@@ -78,9 +76,7 @@ impl TextFetcher {
             .data(self.index, SQL_C_WCHAR, &mut self.buffer[head..])
             .map_err(|ret| {
                 let index = self.index;
-                let what = format!(
-                    "'SQLGetData' tail for VARCHAR failed, column index: {index}, query: '{query}'"
-                );
+                let what = format!("'SQLGetData' tail for VARCHAR failed, column index: {index}, query: '{query}'");
                 statement.error(what, ret)
             })?;
         let actual = part.length / UNIT as SQLLEN;
@@ -97,9 +93,7 @@ impl TextFetcher {
 
     /// Reads the rest of a value whose length is unknown, in parts of growing size.
     fn read_parts(&mut self, source: Source<'_>) -> Result<usize> {
-        let Source {
-            statement, query, ..
-        } = source;
+        let Source { statement, query, .. } = source;
         for number in 1.. {
             let written = self.buffer.len() - 1;
             self.buffer.resize(self.buffer.len() * 2, 0);
@@ -123,9 +117,7 @@ impl TextFetcher {
 
     /// Reads the value from its start into a buffer of the right size.
     fn read_again(&mut self, source: Source<'_>, byte_len: SQLLEN) -> Result<usize> {
-        let Source {
-            statement, query, ..
-        } = source;
+        let Source { statement, query, .. } = source;
         let length = self.units(byte_len, query)?;
         self.buffer.resize(length + 1, 0);
         let part = statement

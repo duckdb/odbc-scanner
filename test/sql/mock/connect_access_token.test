@@ -1,0 +1,45 @@
+# name: test/sql/mock/connect_access_token.test
+# description: the access token reaches the driver before it connects
+# group: [mock]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER};DBMS=Microsoft SQL Server', 'tök')
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE detail LIKE '%TOKEN%'
+----
+SQLSetConnectAttr	SQL_COPT_SS_ACCESS_TOKEN = 'tök'
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+# a map of attributes can follow
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}', 'token', MAP {113: 10})
+
+query II
+SELECT call, detail FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE call = 'SQLSetConnectAttr' ORDER BY detail
+----
+SQLSetConnectAttr	SQL_ATTR_CONNECTION_TIMEOUT = 10
+SQLSetConnectAttr	SQL_COPT_SS_ACCESS_TOKEN = 'token'
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+# no token is passed for NULL and empty text
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}', NULL)
+
+query I
+SELECT count(*) FROM odbc_query(getvariable('conn'), 'JOURNAL') WHERE detail LIKE '%TOKEN%'
+----
+0
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

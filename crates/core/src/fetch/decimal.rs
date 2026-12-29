@@ -69,25 +69,13 @@ impl DecimalFetcher {
         })?;
         let fields = [
             (SQL_DESC_TYPE, "SQL_DESC_TYPE", SQL_C_NUMERIC),
-            (
-                SQL_DESC_PRECISION,
-                "SQL_DESC_PRECISION",
-                self.signature.width.into(),
-            ),
-            (
-                SQL_DESC_SCALE,
-                "SQL_DESC_SCALE",
-                self.signature.scale.into(),
-            ),
+            (SQL_DESC_PRECISION, "SQL_DESC_PRECISION", self.signature.width.into()),
+            (SQL_DESC_SCALE, "SQL_DESC_SCALE", self.signature.scale.into()),
         ];
         for (field, name, value) in fields {
             // SAFETY: the descriptor is the one of this statement.
-            unsafe { statement.set_descriptor_field(descriptor, self.place.index, field, value) }
-                .map_err(|ret| {
-                let what = format!(
-                    "'SQLSetDescField' for {name} failed, {}",
-                    self.context(source)
-                );
+            unsafe { statement.set_descriptor_field(descriptor, self.place.index, field, value) }.map_err(|ret| {
+                let what = format!("'SQLSetDescField' for {name} failed, {}", self.context(source));
                 statement.error(what, ret)
             })?;
         }
@@ -112,19 +100,12 @@ impl DecimalFetcher {
     }
 
     fn get_struct(&self, source: Source<'_>) -> Result<Option<SQL_NUMERIC_STRUCT>> {
-        let Source {
-            statement, query, ..
-        } = source;
+        let Source { statement, query, .. } = source;
         let Place { index, odbc_type } = &self.place;
         let mut value = [SQL_NUMERIC_STRUCT::default()];
         let part = statement
             .data(*index, Self::struct_c_type(source), &mut value)
-            .map_err(|ret| {
-                statement.error(
-                    format!("'SQLGetData' failed, {}", self.context(source)),
-                    ret,
-                )
-            })?;
+            .map_err(|ret| statement.error(format!("'SQLGetData' failed, {}", self.context(source)), ret))?;
         if part.length == SQL_NULL_DATA {
             return Ok(None);
         }
@@ -168,8 +149,7 @@ impl DecimalFetcher {
                 return Ok(None);
             }
 
-            let has_more =
-                part.with_info && (part.length == SQL_NO_TOTAL || part.length > MAX_PART as SQLLEN);
+            let has_more = part.with_info && (part.length == SQL_NO_TOTAL || part.length > MAX_PART as SQLLEN);
             if !has_more {
                 let length = usize::try_from(part.length)
                     .ok()
@@ -255,9 +235,7 @@ impl ColumnFetcher for DecimalFetcher {
             let number = text
                 .as_ref()
                 .map(|text| {
-                    Number::parse(text).ok_or_else(|| {
-                        self.misfit(source, "value is not a finite decimal number", text)
-                    })
+                    Number::parse(text).ok_or_else(|| self.misfit(source, "value is not a finite decimal number", text))
                 })
                 .transpose()?;
             (number, text)

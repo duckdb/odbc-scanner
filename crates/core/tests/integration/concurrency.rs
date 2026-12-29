@@ -81,10 +81,7 @@ fn handle_shared_by_threads() -> Result<()> {
                                 succeeded += 1;
                             }
                             Err(error) => {
-                                assert!(
-                                    error.message.contains("ODBC connection not found on"),
-                                    "{error}"
-                                );
+                                assert!(error.message.contains("ODBC connection not found on"), "{error}");
                             }
                         }
                     }
@@ -92,10 +89,7 @@ fn handle_shared_by_threads() -> Result<()> {
                 })
             })
             .collect();
-        threads
-            .into_iter()
-            .map(|thread| thread.join().unwrap())
-            .sum()
+        threads.into_iter().map(|thread| thread.join().unwrap()).sum()
     });
     assert!(succeeded > 0);
     let rows = scanner.odbc_query("SELECT 'bar' AS a", "")?;

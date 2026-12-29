@@ -81,7 +81,10 @@ impl<C: FetchTarget, T> FixedFetcher<C, T> {
         let Place { index, odbc_type } = &self.place;
         let part = source.statement.data(*index, self.c_type, &mut value).map_err(|ret| {
             let what = if self.c_type == SQL_C_GUID {
-                format!("'SQLGetData' for UUID failed, column index: {index}, query: '{}'", source.query)
+                format!(
+                    "'SQLGetData' for UUID failed, column index: {index}, query: '{}'",
+                    source.query
+                )
             } else {
                 format!(
                     "'SQLGetData' failed, C type: {}, column index: {index}, column type: {odbc_type},  query: '{}'",
@@ -109,7 +112,11 @@ where
         unsafe { source.statement.bind_column(*index, binding) }.map_err(|ret| {
             let what = format!(
                 "'SQLBindCol' failed, C type: {}, column index: {index}, column type: {odbc_type},  query: '{}'",
-                if self.reported_c_type == self.c_type { self.bound_c_type } else { self.reported_c_type },
+                if self.reported_c_type == self.c_type {
+                    self.bound_c_type
+                } else {
+                    self.reported_c_type
+                },
                 source.query
             );
             source.statement.error(what, ret)

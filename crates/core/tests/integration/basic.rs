@@ -53,24 +53,14 @@ fn prepared_statement() -> Result<()> {
 fn update_of_zero_rows() -> Result<()> {
     let dbms = require_dbms!(DuckDb | Mssql | PostgreSql | Oracle | Db2 | FlightSql);
     let scanner = Scanner::open()?;
-    let if_exists = if dbms == Dbms::Oracle {
-        ""
-    } else {
-        "IF EXISTS"
-    };
+    let if_exists = if dbms == Dbms::Oracle { "" } else { "IF EXISTS" };
     scanner.odbc_query(
         &format!("DROP TABLE {if_exists} duckdb_test_update_zero_rows"),
         ", ignore_exec_failure=TRUE",
     )?;
-    scanner.odbc_query(
-        "CREATE TABLE duckdb_test_update_zero_rows (col1 INTEGER)",
-        "",
-    )?;
+    scanner.odbc_query("CREATE TABLE duckdb_test_update_zero_rows (col1 INTEGER)", "")?;
     scanner.odbc_query("INSERT INTO duckdb_test_update_zero_rows VALUES(42)", "")?;
-    let rows = scanner.odbc_query(
-        "UPDATE duckdb_test_update_zero_rows SET col1 = 42 WHERE 1 < 0",
-        "",
-    )?;
+    let rows = scanner.odbc_query("UPDATE duckdb_test_update_zero_rows SET col1 = 42 WHERE 1 < 0", "")?;
     assert_eq!(rows.len(), 1);
     scanner.odbc_query("DROP TABLE duckdb_test_update_zero_rows", "")?;
     Ok(())

@@ -70,7 +70,7 @@ Binder Error: 'odbc_copy' error: specified source query must be not empty, index
 statement error
 FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_queries=['SELECT 1', NULL])
 ----
-Binder Error: Invalid Input Error: value is NULL
+Binder Error: 'odbc_copy' error: specified source query must be not empty, index: 1
 
 statement error
 FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query=' ')

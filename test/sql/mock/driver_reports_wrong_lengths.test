@@ -1,0 +1,68 @@
+# name: test/sql/mock/driver_reports_wrong_lengths.test
+# description: lengths that a driver cannot mean never lead beyond the fetched data
+# group: [mock]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+# text that is longer than the buffer although the driver says it is complete ends with the buffer
+
+query I
+SELECT length(a) <= 4096 FROM odbc_query(getvariable('conn'), $$COLUMNS a VARCHAR(9); ROW 'x'; LENGTH 100000000$$)
+----
+true
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a VARCHAR(9); ROW 'x'; LENGTH NO_TOTAL$$)
+----
+'SQLGetData' for VARCHAR returned invalid length: -4
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a VARBINARY(9); ROW x'00'; LENGTH NO_TOTAL$$)
+----
+'SQLGetData' for VARBINARY returned invalid length: -4
+
+# the whole value is shorter than its first part
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a WLONGVARCHAR; ROW repeat('x', 100000); LENGTH 10$$)
+----
+'SQLGetData' for VARCHAR returned invalid length: 10
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a LONGVARBINARY; ROW repeat(x'00', 100000); LENGTH 10$$)
+----
+'SQLGetData' for VARBINARY returned invalid length: 10
+
+# reading a value again needs its length
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a LONGVARBINARY; ROW repeat(x'00', 9000); PARTS UNKNOWN$$, var_len_data_single_part=TRUE)
+----
+'SQLGetData' for VARBINARY returned invalid length: -4
+
+statement error
+FROM odbc_query(getvariable('conn'), $$COLUMNS a WLONGVARCHAR; ROW repeat('x', 9000); PARTS UNKNOWN$$, var_len_data_single_part=TRUE)
+----
+'SQLGetData' for VARCHAR returned invalid length: -4
+
+# another warning than truncation counts as the end of the value
+
+query I
+SELECT length(a) <= 4096 FROM odbc_query(getvariable('conn'), $$COLUMNS a WLONGVARCHAR; ROW repeat('x', 100000); WARN SQLGetData '01000' 1 'w'$$)
+----
+true
+
+# the connection stays usable
+
+query I
+FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER; ROW 1')
+----
+1
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

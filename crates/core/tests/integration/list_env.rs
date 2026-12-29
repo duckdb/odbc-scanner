@@ -20,10 +20,7 @@ fn data_sources() -> Result<()> {
     let rows = query(&connection, "FROM odbc_list_data_sources()")?;
     for row in 0..rows.len() {
         let kind = rows.text(2, row);
-        assert!(
-            matches!(kind.as_deref(), Some("USER" | "SYSTEM")),
-            "{kind:?}"
-        );
+        assert!(matches!(kind.as_deref(), Some("USER" | "SYSTEM")), "{kind:?}");
     }
     Ok(())
 }

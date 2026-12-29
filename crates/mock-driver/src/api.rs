@@ -28,10 +28,7 @@ use crate::{
 fn with_truncation(completion: Completion, truncated: bool) -> Completion {
     match completion {
         Completion::Success(mut warnings) if truncated => {
-            warnings.push(Diagnostic::new(
-                "01004",
-                "[Mock] String data, right truncated",
-            ));
+            warnings.push(Diagnostic::new("01004", "[Mock] String data, right truncated"));
             Completion::Success(warnings)
         }
         other => other,
@@ -74,10 +71,7 @@ pub unsafe extern "system" fn SQLAllocHandle(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn SQLFreeHandle(
-    handle_type: SQLSMALLINT,
-    handle: SQLHANDLE,
-) -> SQLRETURN {
+pub unsafe extern "system" fn SQLFreeHandle(handle_type: SQLSMALLINT, handle: SQLHANDLE) -> SQLRETURN {
     /// Checks the handle and invalidates it.
     unsafe fn retire<T: OdbcHandle>(handle: SQLHANDLE) -> Option<*mut T> {
         // SAFETY: the handle is valid by the ODBC contract.
@@ -88,15 +82,9 @@ pub unsafe extern "system" fn SQLFreeHandle(
     // SAFETY: each pointer was made by `SQLAllocHandle` in the same way and is not used again.
     guard(|| unsafe {
         let freed = match handle_type {
-            SQL_HANDLE_ENV => {
-                retire::<Environment>(handle).map(|object| drop(Box::from_raw(object)))
-            }
-            SQL_HANDLE_DBC => {
-                retire::<Connection>(handle).map(|object| drop(Arc::from_raw(object.cast_const())))
-            }
-            SQL_HANDLE_STMT => {
-                retire::<Statement>(handle).map(|object| drop(Box::from_raw(object)))
-            }
+            SQL_HANDLE_ENV => retire::<Environment>(handle).map(|object| drop(Box::from_raw(object))),
+            SQL_HANDLE_DBC => retire::<Connection>(handle).map(|object| drop(Arc::from_raw(object.cast_const()))),
+            SQL_HANDLE_STMT => retire::<Statement>(handle).map(|object| drop(Box::from_raw(object))),
             _ => return SQL_ERROR,
         };
         freed.map_or(SQL_INVALID_HANDLE, |()| SQL_SUCCESS)
@@ -153,9 +141,9 @@ pub unsafe extern "system" fn SQLEndTran(
     // SAFETY: see the module documentation.
     unsafe {
         match handle_type {
-            SQL_HANDLE_DBC => with_handle::<Connection>(handle, |connection| {
-                connection.end_transaction(completion_type)
-            }),
+            SQL_HANDLE_DBC => {
+                with_handle::<Connection>(handle, |connection| connection.end_transaction(completion_type))
+            }
             SQL_HANDLE_ENV => with_handle::<Environment>(handle, |_| Ok(Completion::success())),
             _ => SQL_ERROR,
         }
@@ -169,9 +157,7 @@ const MAX_TOKEN_SIZE: u32 = 65_536;
 unsafe fn read_access_token(value: SQLPOINTER) -> Result<String, Diagnostic> {
     let null = || Diagnostic::new("HY009", "[Mock] Invalid use of null pointer");
     // SAFETY: the application passes a pointer to the struct.
-    let size = unsafe { value.cast::<u32>().as_ref() }
-        .copied()
-        .ok_or_else(null)?;
+    let size = unsafe { value.cast::<u32>().as_ref() }.copied().ok_or_else(null)?;
     if size > MAX_TOKEN_SIZE {
         return Err(Diagnostic::new("HY024", "[Mock] Invalid attribute value"));
     }
@@ -212,10 +198,7 @@ pub unsafe extern "system" fn SQLGetConnectAttrW(
     unsafe {
         with_handle::<Connection>(connection, |connection| {
             let (number, completion) = connection.attribute(attribute)?;
-            write_optional(
-                value.cast::<SQLUINTEGER>(),
-                SQLUINTEGER::try_from(number).unwrap_or(0),
-            );
+            write_optional(value.cast::<SQLUINTEGER>(), SQLUINTEGER::try_from(number).unwrap_or(0));
             write_optional(length, 4);
             Ok(completion)
         })
@@ -252,17 +235,9 @@ pub unsafe extern "system" fn SQLGetInfoW(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn SQLPrepareW(
-    statement: SQLHSTMT,
-    text: *mut SQLWCHAR,
-    length: SQLINTEGER,
-) -> SQLRETURN {
+pub unsafe extern "system" fn SQLPrepareW(statement: SQLHSTMT, text: *mut SQLWCHAR, length: SQLINTEGER) -> SQLRETURN {
     // SAFETY: see the module documentation.
-    unsafe {
-        with_handle::<Statement>(statement, |statement| {
-            statement.prepare(&read_text(text, length)?)
-        })
-    }
+    unsafe { with_handle::<Statement>(statement, |statement| statement.prepare(&read_text(text, length)?)) }
 }
 
 #[unsafe(no_mangle)]
@@ -295,10 +270,7 @@ pub unsafe extern "system" fn SQLCancel(statement: SQLHSTMT) -> SQLRETURN {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn SQLCancelHandle(
-    handle_type: SQLSMALLINT,
-    handle: SQLHANDLE,
-) -> SQLRETURN {
+pub unsafe extern "system" fn SQLCancelHandle(handle_type: SQLSMALLINT, handle: SQLHANDLE) -> SQLRETURN {
     if handle_type == SQL_HANDLE_STMT {
         // SAFETY: see the module documentation.
         unsafe { SQLCancel(handle) }
@@ -314,19 +286,13 @@ pub unsafe extern "system" fn SQLFreeStmt(statement: SQLHSTMT, option: SQLUSMALL
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn SQLNumResultCols(
-    statement: SQLHSTMT,
-    count: *mut SQLSMALLINT,
-) -> SQLRETURN {
+pub unsafe extern "system" fn SQLNumResultCols(statement: SQLHSTMT, count: *mut SQLSMALLINT) -> SQLRETURN {
     // SAFETY: see the module documentation.
     unsafe { with_output(statement, count, Statement::column_count) }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn SQLNumParams(
-    statement: SQLHSTMT,
-    count: *mut SQLSMALLINT,
-) -> SQLRETURN {
+pub unsafe extern "system" fn SQLNumParams(statement: SQLHSTMT, count: *mut SQLSMALLINT) -> SQLRETURN {
     // SAFETY: see the module documentation.
     unsafe { with_output(statement, count, Statement::parameter_count) }
 }
@@ -397,10 +363,7 @@ pub unsafe extern "system" fn SQLDescribeParam(
             let (data_type, completion) = statement.describe_parameter(number)?;
             write_optional(sql_type, data_type.code);
             write_optional(size, SQLULEN::try_from(data_type.precision).unwrap_or(0));
-            write_optional(
-                decimal_digits,
-                SQLSMALLINT::try_from(data_type.scale).unwrap_or(0),
-            );
+            write_optional(decimal_digits, SQLSMALLINT::try_from(data_type.scale).unwrap_or(0));
             write_optional(nullable, SQL_NULLABLE_UNKNOWN);
             Ok(completion)
         })
@@ -435,9 +398,7 @@ pub unsafe extern "system" fn SQLBindParameter(
     unsafe {
         with_handle::<Statement>(statement, |statement| {
             if direction != SQL_PARAM_INPUT {
-                return Err(
-                    Diagnostic::new("HYC00", "[Mock] Only input parameters are supported").into(),
-                );
+                return Err(Diagnostic::new("HYC00", "[Mock] Only input parameters are supported").into());
             }
             statement.bind_parameter(number, parameter)
         })
@@ -459,11 +420,7 @@ pub unsafe extern "system" fn SQLBindCol(
         indicator,
     };
     // SAFETY: see the module documentation.
-    unsafe {
-        with_handle::<Statement>(statement, |statement| {
-            statement.bind_column(number, c_type, target)
-        })
-    }
+    unsafe { with_handle::<Statement>(statement, |statement| statement.bind_column(number, c_type, target)) }
 }
 
 #[unsafe(no_mangle)]
@@ -487,11 +444,7 @@ pub unsafe extern "system" fn SQLGetData(
         indicator,
     };
     // SAFETY: see the module documentation.
-    unsafe {
-        with_handle::<Statement>(statement, |statement| {
-            statement.get_data(number, c_type, target)
-        })
-    }
+    unsafe { with_handle::<Statement>(statement, |statement| statement.get_data(number, c_type, target)) }
 }
 
 #[unsafe(no_mangle)]
@@ -521,11 +474,7 @@ pub unsafe extern "system" fn SQLSetStmtAttrW(
     _length: SQLINTEGER,
 ) -> SQLRETURN {
     // SAFETY: see the module documentation.
-    unsafe {
-        with_handle::<Statement>(statement, |statement| {
-            statement.set_attribute(attribute, value.addr())
-        })
-    }
+    unsafe { with_handle::<Statement>(statement, |statement| statement.set_attribute(attribute, value.addr())) }
 }
 
 unsafe fn set_descriptor_field(
@@ -535,8 +484,8 @@ unsafe fn set_descriptor_field(
     value: SQLPOINTER,
 ) -> SQLRETURN {
     let set = |descriptor: &Descriptor| -> Outcome {
-        let record = SQLUSMALLINT::try_from(record)
-            .map_err(|_| Diagnostic::new("07009", "[Mock] Invalid descriptor index"))?;
+        let record =
+            SQLUSMALLINT::try_from(record).map_err(|_| Diagnostic::new("07009", "[Mock] Invalid descriptor index"))?;
         // The application passes a small number in the pointer, of which only these bits count.
         let value = value.addr() as u16;
         descriptor.set_field(record, field, value.cast_signed())
@@ -575,9 +524,7 @@ unsafe fn diagnostic(
     handle: SQLHANDLE,
     record: SQLSMALLINT,
 ) -> Result<Diagnostic, SQLRETURN> {
-    let record = usize::try_from(record)
-        .ok()
-        .and_then(|record| record.checked_sub(1));
+    let record = usize::try_from(record).ok().and_then(|record| record.checked_sub(1));
     let index = record.ok_or(SQL_ERROR)?;
     // SAFETY: the callers pass on the handle they got.
     let diagnostics = unsafe {
@@ -614,10 +561,7 @@ pub unsafe extern "system" fn SQLGetDiagRecW(
         write_optional(native_error, diagnostic.native_error);
         let written = write_text(&diagnostic.state, state.cast(), STATE_SIZE)
             .and_then(|_| write_text(&diagnostic.message, message.cast(), size.saturating_mul(2)));
-        finish_diagnostic(
-            written.map(|(bytes, truncated)| (bytes / 2, truncated)),
-            length,
-        )
+        finish_diagnostic(written.map(|(bytes, truncated)| (bytes / 2, truncated)), length)
     })
 }
 
@@ -661,20 +605,13 @@ pub unsafe extern "system" fn SQLGetDiagFieldW(
     })
 }
 
-unsafe fn finish_diagnostic(
-    written: Result<(SQLSMALLINT, bool), Diagnostic>,
-    length: *mut SQLSMALLINT,
-) -> SQLRETURN {
+unsafe fn finish_diagnostic(written: Result<(SQLSMALLINT, bool), Diagnostic>, length: *mut SQLSMALLINT) -> SQLRETURN {
     let Ok((written, truncated)) = written else {
         return SQL_ERROR;
     };
     // SAFETY: the callers pass on the pointer they got.
     unsafe { write_optional(length, written) };
-    if truncated {
-        SQL_SUCCESS_WITH_INFO
-    } else {
-        SQL_SUCCESS
-    }
+    if truncated { SQL_SUCCESS_WITH_INFO } else { SQL_SUCCESS }
 }
 
 #[cfg(test)]
@@ -706,11 +643,7 @@ mod tests {
             unsafe {
                 let code = SQLAllocHandle(SQL_HANDLE_ENV, null_mut(), &raw mut session.environment);
                 assert_eq!(code, SQL_SUCCESS);
-                let code = SQLAllocHandle(
-                    SQL_HANDLE_DBC,
-                    session.environment,
-                    &raw mut session.connection,
-                );
+                let code = SQLAllocHandle(SQL_HANDLE_DBC, session.environment, &raw mut session.connection);
                 assert_eq!(code, SQL_SUCCESS);
                 let code = SQLDriverConnectW(
                     session.connection,
@@ -723,11 +656,7 @@ mod tests {
                     0,
                 );
                 assert_eq!(code, SQL_SUCCESS);
-                let code = SQLAllocHandle(
-                    SQL_HANDLE_STMT,
-                    session.connection,
-                    &raw mut session.statement,
-                );
+                let code = SQLAllocHandle(SQL_HANDLE_STMT, session.connection, &raw mut session.statement);
                 assert_eq!(code, SQL_SUCCESS);
             }
             session
@@ -802,20 +731,14 @@ mod tests {
     #[test]
     fn text_is_read_in_parts() {
         let session = Session::new();
-        assert_eq!(
-            session.execute("COLUMNS a VARCHAR(9); ROW 'abcde'"),
-            SQL_SUCCESS
-        );
+        assert_eq!(session.execute("COLUMNS a VARCHAR(9); ROW 'abcde'"), SQL_SUCCESS);
         assert_eq!(session.fetch(), SQL_SUCCESS);
         assert_eq!(
             session.read(SQL_C_CHAR, 4),
             (SQL_SUCCESS_WITH_INFO, b"abc\0".to_vec(), 5)
         );
         assert_eq!(session.state(), "01004");
-        assert_eq!(
-            session.read(SQL_C_CHAR, 4),
-            (SQL_SUCCESS, b"de\0\xEE".to_vec(), 2)
-        );
+        assert_eq!(session.read(SQL_C_CHAR, 4), (SQL_SUCCESS, b"de\0\xEE".to_vec(), 2));
         assert_eq!(session.read(SQL_C_CHAR, 4).0, SQL_NO_DATA);
         assert_eq!(session.fetch(), SQL_NO_DATA);
     }
@@ -829,22 +752,13 @@ mod tests {
             session.read(SQL_C_BINARY, 2),
             (SQL_SUCCESS_WITH_INFO, vec![1, 2], SQL_NO_TOTAL)
         );
-        assert_eq!(
-            session.read(SQL_C_BINARY, 2),
-            (SQL_SUCCESS, vec![3, 0xEE], 1)
-        );
+        assert_eq!(session.read(SQL_C_BINARY, 2), (SQL_SUCCESS, vec![3, 0xEE], 1));
 
         let session = Session::new();
         session.execute("COLUMNS a VARBINARY(9); ROW x'010203'; PARTS SINGLE");
         session.fetch();
-        assert_eq!(
-            session.read(SQL_C_BINARY, 2),
-            (SQL_SUCCESS_WITH_INFO, vec![1, 2], 3)
-        );
-        assert_eq!(
-            session.read(SQL_C_BINARY, 3),
-            (SQL_SUCCESS, vec![1, 2, 3], 3)
-        );
+        assert_eq!(session.read(SQL_C_BINARY, 2), (SQL_SUCCESS_WITH_INFO, vec![1, 2], 3));
+        assert_eq!(session.read(SQL_C_BINARY, 3), (SQL_SUCCESS, vec![1, 2, 3], 3));
     }
 
     #[test]

@@ -23,13 +23,9 @@ use crate::arguments::type_id;
 const CATEGORY: &str = "odbc";
 
 /// Functions that act on connections run for every call, whatever their arguments are.
-fn with_side_effects<T: ScalarCallbacks>(
-    builder: ScalarFunctionBuilder<T>,
-) -> ScalarFunctionBuilder<T> {
+fn with_side_effects<T: ScalarCallbacks>(builder: ScalarFunctionBuilder<T>) -> ScalarFunctionBuilder<T> {
     builder
-        .set_property(FunctionProperty::Stability(
-            FunctionPropertyStability::Volatile,
-        ))
+        .set_property(FunctionProperty::Stability(FunctionPropertyStability::Volatile))
         .set_property(FunctionProperty::HasSpecialNullHandling(true))
 }
 

@@ -15,12 +15,8 @@ use crate::{
     handle::{Completion, Failure, OdbcHandle, Outcome, lock},
     journal::Entry,
     lexer::count_parameter_markers,
-    names::{
-        c_type_name, descriptor_field_name, free_statement_option_name, is_c_type, sql_type_name,
-    },
-    script::{
-        self, Behaviour, Call, Column, Command, DataType, Diagnostic, Function, Parts, Rows, Rule,
-    },
+    names::{c_type_name, descriptor_field_name, free_statement_option_name, is_c_type, sql_type_name},
+    script::{self, Behaviour, Call, Column, Command, DataType, Diagnostic, Function, Parts, Rows, Rule},
     value::{Conversion, Layout, Value, decode, default_c_type, fixed_size},
 };
 
@@ -162,8 +158,7 @@ impl Interruption {
 
 impl Prepared {
     fn new(connection: &Connection, text: &str) -> Result<Self, Diagnostic> {
-        let syntax_error =
-            |message: String| Diagnostic::new("42000", format!("[Mock] Syntax error: {message}"));
+        let syntax_error = |message: String| Diagnostic::new("42000", format!("[Mock] Syntax error: {message}"));
         let mut parameter_count = count_parameter_markers(text);
         let action = if script::is_command(text) {
             match script::parse(text).map_err(|error| syntax_error(error.to_string()))? {
@@ -247,9 +242,7 @@ fn binding_row(number: SQLUSMALLINT, parameter: &BoundParameter, value: &Value) 
             Value::Text(sql_type_name(parameter.sql_type)),
             Value::Number(parameter.column_size.to_string()),
             Value::Number(parameter.decimal_digits.to_string()),
-            indicator.map_or(Value::Null, |indicator| {
-                Value::Number(indicator.to_string())
-            }),
+            indicator.map_or(Value::Null, |indicator| Value::Number(indicator.to_string())),
             value.text().map_or(Value::Null, Value::Text),
         ],
     }
@@ -292,10 +285,7 @@ impl Cursor {
         let values = self
             .row_values()
             .ok_or_else(|| Diagnostic::new("24000", "[Mock] Invalid cursor state"))?;
-        match usize::from(column)
-            .checked_sub(1)
-            .and_then(|index| values.get(index))
-        {
+        match usize::from(column).checked_sub(1).and_then(|index| values.get(index)) {
             Some(Value::RowNumber) => Ok(Value::Number(self.row.to_string())),
             Some(value) => Ok(value.clone()),
             None => Err(invalid_index()),
@@ -390,17 +380,11 @@ impl BoundParameter {
                 unsafe { terminated_length(self.target.pointer, unit) }
             }
             (None, Some(_)) => {
-                return Err(Diagnostic::new(
-                    "HYC00",
-                    "[Mock] Data at execution is not supported",
-                ));
+                return Err(Diagnostic::new("HYC00", "[Mock] Data at execution is not supported"));
             }
         };
         if null_pointer && length > 0 {
-            return Err(Diagnostic::new(
-                "HY009",
-                "[Mock] Invalid use of null pointer",
-            ));
+            return Err(Diagnostic::new("HY009", "[Mock] Invalid use of null pointer"));
         }
         // SAFETY: the application promises this many bytes.
         let bytes = unsafe { read_bytes(self.target.pointer, length) };
@@ -418,8 +402,7 @@ impl Statement {
             connection,
             state: Mutex::default(),
             interruption: Interruption::default(),
-            descriptors: [Role::AppRow, Role::AppParameter, Role::Row, Role::Parameter]
-                .map(Descriptor::new),
+            descriptors: [Role::AppRow, Role::AppParameter, Role::Row, Role::Parameter].map(Descriptor::new),
         });
         let address: *const Self = &raw const *statement;
         for descriptor in &mut statement.descriptors {
@@ -449,11 +432,7 @@ impl Statement {
     }
 
     fn record(&self, state: &State, call: &'static str, detail: impl FnOnce() -> String) {
-        if !state
-            .prepared
-            .as_ref()
-            .is_some_and(Prepared::is_administrative)
-        {
+        if !state.prepared.as_ref().is_some_and(Prepared::is_administrative) {
             self.connection.journal.record(call, detail());
         }
     }
@@ -495,8 +474,7 @@ impl Statement {
         let mut bindings = Vec::with_capacity(prepared.parameter_count);
         for number in (1..=SQLUSMALLINT::MAX).take(prepared.parameter_count) {
             let Some(parameter) = state.parameters.get(&number) else {
-                let message =
-                    format!("[Mock] COUNT field incorrect, parameter {number} is not bound");
+                let message = format!("[Mock] COUNT field incorrect, parameter {number} is not bound");
                 return Err(Diagnostic::new("07002", message).into());
             };
             // SAFETY: the application keeps bound buffers valid until execution.
@@ -519,10 +497,7 @@ impl Statement {
                 return Ok(Completion::success());
             }
         };
-        let literals: Vec<String> = bindings
-            .iter()
-            .map(|(_, _, value)| value.literal())
-            .collect();
+        let literals: Vec<String> = bindings.iter().map(|(_, _, value)| value.literal()).collect();
         self.connection.journal.push(Entry {
             call: function.name(),
             detail: prepared.text.clone(),
@@ -536,9 +511,7 @@ impl Statement {
         }
         let adjustment = self.check(state, &Call::new(function))?;
 
-        let columns = behaviour
-            .executed_columns
-            .unwrap_or_else(|| prepared.columns());
+        let columns = behaviour.executed_columns.unwrap_or_else(|| prepared.columns());
         let rows = if behaviour.returns_bindings {
             bindings
                 .iter()
@@ -570,14 +543,7 @@ impl Statement {
     fn administer(&self, command: &Command) -> Option<Vec<Rows>> {
         match command {
             Command::Journal => {
-                return Some(
-                    self.connection
-                        .journal
-                        .entries()
-                        .into_iter()
-                        .map(journal_row)
-                        .collect(),
-                );
+                return Some(self.connection.journal.entries().into_iter().map(journal_row).collect());
             }
             Command::ClearJournal => self.connection.journal.clear(),
             Command::Define(target, behaviour) => self.connection.define(target, behaviour),
@@ -617,9 +583,7 @@ impl Statement {
             SQL_UNBIND => state.columns.clear(),
             SQL_RESET_PARAMS => state.parameters.clear(),
             _ => {
-                return Err(
-                    Diagnostic::new("HY092", "[Mock] Invalid attribute/option identifier").into(),
-                );
+                return Err(Diagnostic::new("HY092", "[Mock] Invalid attribute/option identifier").into());
             }
         }
         Ok(completion)
@@ -648,9 +612,7 @@ impl Statement {
         field: SQLUSMALLINT,
     ) -> Result<(ColumnAttribute, Completion), Failure> {
         let state = lock(&self.state);
-        let call = Call::new(Function::ColAttribute)
-            .argument(field)
-            .column(number);
+        let call = Call::new(Function::ColAttribute).argument(field).column(number);
         let completion = Completion::Success(self.check(&state, &call)?.warnings);
         let columns = Self::current_columns(&state)?;
         let field = field.cast_signed();
@@ -658,9 +620,7 @@ impl Statement {
             let count = byte_length(columns.len());
             return Ok((ColumnAttribute::Number(count), completion));
         }
-        let column = usize::from(number)
-            .checked_sub(1)
-            .and_then(|index| columns.get(index));
+        let column = usize::from(number).checked_sub(1).and_then(|index| columns.get(index));
         let Column {
             name,
             data_type,
@@ -670,25 +630,18 @@ impl Statement {
         } = column.ok_or_else(invalid_index)?;
         let number = |number: i64| ColumnAttribute::Number(SQLLEN::try_from(number).unwrap_or(0));
         let attribute = match field {
-            SQL_DESC_NAME | SQL_DESC_LABEL | SQL_DESC_BASE_COLUMN_NAME => {
-                ColumnAttribute::Text(name.clone())
-            }
-            SQL_DESC_TYPE_NAME | SQL_DESC_LOCAL_TYPE_NAME => {
-                ColumnAttribute::Text(type_name.clone())
-            }
+            SQL_DESC_NAME | SQL_DESC_LABEL | SQL_DESC_BASE_COLUMN_NAME => ColumnAttribute::Text(name.clone()),
+            SQL_DESC_TYPE_NAME | SQL_DESC_LOCAL_TYPE_NAME => ColumnAttribute::Text(type_name.clone()),
             SQL_DESC_TYPE => number((*verbose_type).into()),
             SQL_DESC_CONCISE_TYPE => number(data_type.code.into()),
             SQL_DESC_UNSIGNED => number((*unsigned).into()),
-            SQL_DESC_PRECISION
-            | SQL_DESC_LENGTH
-            | SQL_DESC_DISPLAY_SIZE
-            | SQL_DESC_OCTET_LENGTH => number(data_type.precision),
+            SQL_DESC_PRECISION | SQL_DESC_LENGTH | SQL_DESC_DISPLAY_SIZE | SQL_DESC_OCTET_LENGTH => {
+                number(data_type.precision)
+            }
             SQL_DESC_SCALE => number(data_type.scale),
             SQL_DESC_NULLABLE => number(SQL_NULLABLE.into()),
             _ => {
-                return Err(
-                    Diagnostic::new("HY091", "[Mock] Invalid descriptor field identifier").into(),
-                );
+                return Err(Diagnostic::new("HY091", "[Mock] Invalid descriptor field identifier").into());
             }
         };
         Ok((attribute, completion))
@@ -713,10 +666,7 @@ impl Statement {
         Ok((count, Completion::Success(adjustment.warnings)))
     }
 
-    pub fn describe_parameter(
-        &self,
-        number: SQLUSMALLINT,
-    ) -> Result<(DataType, Completion), Failure> {
+    pub fn describe_parameter(&self, number: SQLUSMALLINT) -> Result<(DataType, Completion), Failure> {
         let state = lock(&self.state);
         let adjustment = self.check(&state, &Call::new(Function::DescribeParam).column(number))?;
         let Some(prepared) = &state.prepared else {
@@ -732,12 +682,8 @@ impl Statement {
             }
             _ => None,
         };
-        let data_type = described.ok_or_else(|| {
-            Diagnostic::new(
-                "HYC00",
-                "[Mock] The type of the parameter cannot be described",
-            )
-        })?;
+        let data_type = described
+            .ok_or_else(|| Diagnostic::new("HYC00", "[Mock] The type of the parameter cannot be described"))?;
         Ok((data_type, Completion::Success(adjustment.warnings)))
     }
 
@@ -752,8 +698,7 @@ impl Statement {
                 parameter.decimal_digits
             )
         });
-        let completion =
-            self.complete(&state, &Call::new(Function::BindParameter).column(number))?;
+        let completion = self.complete(&state, &Call::new(Function::BindParameter).column(number))?;
         if number == 0 {
             return Err(invalid_index().into());
         }
@@ -767,16 +712,9 @@ impl Statement {
         Ok(completion)
     }
 
-    pub fn bind_column(
-        &self,
-        number: SQLUSMALLINT,
-        c_type: SQLSMALLINT,
-        target: Target,
-    ) -> Outcome {
+    pub fn bind_column(&self, number: SQLUSMALLINT, c_type: SQLSMALLINT, target: Target) -> Outcome {
         let mut state = lock(&self.state);
-        self.record(&state, "SQLBindCol", || {
-            format!("{number}: {}", c_type_name(c_type))
-        });
+        self.record(&state, "SQLBindCol", || format!("{number}: {}", c_type_name(c_type)));
         let completion = self.complete(&state, &Call::new(Function::BindCol).column(number))?;
         if number == 0 {
             return Err(invalid_index().into());
@@ -796,39 +734,26 @@ impl Statement {
     }
 
     /// Sets a field of the application row descriptor, which unbinds the column.
-    pub fn set_row_descriptor_field(
-        &self,
-        number: SQLUSMALLINT,
-        field: SQLSMALLINT,
-        value: SQLSMALLINT,
-    ) -> Outcome {
+    pub fn set_row_descriptor_field(&self, number: SQLUSMALLINT, field: SQLSMALLINT, value: SQLSMALLINT) -> Outcome {
         let mut state = lock(&self.state);
         self.record(&state, "SQLSetDescField", || {
             format!("{number}: {} = {value}", descriptor_field_name(field))
         });
-        let call = Call::new(Function::SetDescField)
-            .argument(field)
-            .column(number);
+        let call = Call::new(Function::SetDescField).argument(field).column(number);
         let completion = self.complete(&state, &call)?;
         if number == 0 {
             return Err(invalid_index().into());
         }
         let column = state.columns.entry(number).or_default();
         match field {
-            SQL_DESC_TYPE | SQL_DESC_CONCISE_TYPE if is_c_type(value) => {
-                column.c_type = Some(value)
-            }
+            SQL_DESC_TYPE | SQL_DESC_CONCISE_TYPE if is_c_type(value) => column.c_type = Some(value),
             SQL_DESC_TYPE | SQL_DESC_CONCISE_TYPE => {
-                return Err(
-                    Diagnostic::new("HY021", "[Mock] Inconsistent descriptor information").into(),
-                );
+                return Err(Diagnostic::new("HY021", "[Mock] Inconsistent descriptor information").into());
             }
             SQL_DESC_PRECISION => column.precision = Some(value),
             SQL_DESC_SCALE => column.scale = Some(value),
             _ => {
-                return Err(
-                    Diagnostic::new("HY091", "[Mock] Invalid descriptor field identifier").into(),
-                );
+                return Err(Diagnostic::new("HY091", "[Mock] Invalid descriptor field identifier").into());
             }
         }
         column.target = None;
@@ -841,12 +766,8 @@ impl Statement {
             Some(cursor) => cursor.row + 1,
             None => return Err(Diagnostic::new("24000", "[Mock] Invalid cursor state").into()),
         };
-        let mut warnings = self
-            .check(&state, &Call::new(Function::Fetch).row(next_row))?
-            .warnings;
-        let State {
-            cursor, columns, ..
-        } = &mut *state;
+        let mut warnings = self.check(&state, &Call::new(Function::Fetch).row(next_row))?.warnings;
+        let State { cursor, columns, .. } = &mut *state;
         let Some(cursor) = cursor else {
             return Ok(Completion::NoData);
         };
@@ -856,10 +777,7 @@ impl Statement {
             return Ok(Completion::NoData);
         }
         for (number, column) in columns {
-            let Some(target) = column
-                .target
-                .filter(|_| usize::from(*number) <= cursor.columns.len())
-            else {
+            let Some(target) = column.target.filter(|_| usize::from(*number) <= cursor.columns.len()) else {
                 continue;
             };
             let conversion = column.conversion(SQL_ARD_TYPE, cursor.sql_type(*number));
@@ -869,8 +787,7 @@ impl Statement {
                 continue;
             };
             // SAFETY: as above, with the length it was bound with.
-            let written =
-                unsafe { write_value(&encoded, 0, target.pointer, target.buffer_length) }?;
+            let written = unsafe { write_value(&encoded, 0, target.pointer, target.buffer_length) }?;
             // SAFETY: as above.
             unsafe { write_indicator(target.indicator, Some(byte_length(encoded.bytes.len()))) }?;
             warnings.extend(written.truncated.then(truncation));
@@ -884,21 +801,11 @@ impl Statement {
     /// # Safety
     ///
     /// The target must be valid for writes, of its buffer length or the size of a fixed C type.
-    pub unsafe fn get_data(
-        &self,
-        number: SQLUSMALLINT,
-        c_type: SQLSMALLINT,
-        target: Target,
-    ) -> Outcome {
+    pub unsafe fn get_data(&self, number: SQLUSMALLINT, c_type: SQLSMALLINT, target: Target) -> Outcome {
         let mut state = lock(&self.state);
-        self.record(&state, "SQLGetData", || {
-            format!("{number}: {}", c_type_name(c_type))
-        });
+        self.record(&state, "SQLGetData", || format!("{number}: {}", c_type_name(c_type)));
         let row = state.cursor.as_ref().map_or(0, |cursor| cursor.row);
-        let adjustment = self.check(
-            &state,
-            &Call::new(Function::GetData).column(number).row(row),
-        )?;
+        let adjustment = self.check(&state, &Call::new(Function::GetData).column(number).row(row))?;
         if !is_c_type(c_type) {
             return Err(Diagnostic::new("HY003", "[Mock] Program type out of range").into());
         }
@@ -929,14 +836,7 @@ impl Statement {
             return Ok(Completion::Success(adjustment.warnings));
         };
         // SAFETY: as above.
-        let written = unsafe {
-            write_value(
-                &encoded,
-                reading.offset,
-                target.pointer,
-                target.buffer_length,
-            )
-        }?;
+        let written = unsafe { write_value(&encoded, reading.offset, target.pointer, target.buffer_length) }?;
         let remaining = encoded.bytes.len() - reading.offset;
         let length = match adjustment.length {
             Some(length) => length,
@@ -949,8 +849,7 @@ impl Statement {
         if parts != Parts::Single {
             reading.offset += written.bytes;
         }
-        let mut warnings: Vec<Diagnostic> =
-            written.truncated.then(truncation).into_iter().collect();
+        let mut warnings: Vec<Diagnostic> = written.truncated.then(truncation).into_iter().collect();
         warnings.extend(encoded.warning);
         warnings.extend(adjustment.warnings);
         Ok(Completion::Success(warnings))
@@ -958,10 +857,7 @@ impl Statement {
 
     pub fn attribute(&self, attribute: SQLINTEGER) -> Result<(SQLULEN, Completion), Failure> {
         let state = lock(&self.state);
-        let adjustment = self.check(
-            &state,
-            &Call::new(Function::GetStmtAttr).argument(attribute),
-        )?;
+        let adjustment = self.check(&state, &Call::new(Function::GetStmtAttr).argument(attribute))?;
         let role = match attribute {
             SQL_ATTR_APP_ROW_DESC => Some(Role::AppRow),
             SQL_ATTR_APP_PARAM_DESC => Some(Role::AppParameter),
@@ -980,10 +876,7 @@ impl Statement {
                 SQLULEN::try_from(row).unwrap_or(0)
             }
             None => {
-                let default = SQLULEN::from(matches!(
-                    attribute,
-                    SQL_ATTR_ROW_ARRAY_SIZE | SQL_ATTR_PARAMSET_SIZE
-                ));
+                let default = SQLULEN::from(matches!(attribute, SQL_ATTR_ROW_ARRAY_SIZE | SQL_ATTR_PARAMSET_SIZE));
                 state.attributes.get(&attribute).copied().unwrap_or(default)
             }
         };

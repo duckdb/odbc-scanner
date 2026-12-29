@@ -2,12 +2,7 @@
 pub fn general(value: f64, precision: usize) -> String {
     if !value.is_finite() {
         return if value.is_nan() {
-            if value.is_sign_negative() {
-                "-nan"
-            } else {
-                "nan"
-            }
-            .to_owned()
+            if value.is_sign_negative() { "-nan" } else { "nan" }.to_owned()
         } else {
             value.to_string()
         };
@@ -18,12 +13,8 @@ pub fn general(value: f64, precision: usize) -> String {
 
     // The exponent after rounding to `precision` digits decides about the notation.
     let scientific = format!("{value:.*e}", precision - 1);
-    let (mantissa, exponent) = scientific
-        .split_once('e')
-        .expect("`e` formatting has an exponent");
-    let exponent: i32 = exponent
-        .parse()
-        .expect("`e` formatting has an integer exponent");
+    let (mantissa, exponent) = scientific.split_once('e').expect("`e` formatting has an exponent");
+    let exponent: i32 = exponent.parse().expect("`e` formatting has an integer exponent");
     if exponent < -4 || exponent >= precision as i32 {
         let sign = if exponent < 0 { '-' } else { '+' };
         return format!("{}e{sign}{:02}", trim_fraction(mantissa), exponent.abs());

@@ -8,8 +8,8 @@ use duckdb_neo::{
     data_chunk::DataChunk,
     signature::{FunctionDocumentationBuilder, SignatureBuilder},
     table_function::{
-        DataSourceResult, TableBindInput, TableExecInput, TableFunctionBuilder,
-        TableFunctionCallbacks, TableInitGlobalInput,
+        DataSourceResult, TableBindInput, TableExecInput, TableFunctionBuilder, TableFunctionCallbacks,
+        TableInitGlobalInput,
     },
 };
 use odbc_defs::*;
@@ -62,8 +62,7 @@ impl TableFunctionCallbacks for ListDataSources {
         _local_state: Option<&mut ()>,
         output: &mut DataChunk<'_>,
     ) -> Result<DataSourceResult> {
-        let sources =
-            Listing::next_chunk(input.global_state()?, output.capacity()?, read_data_sources)?;
+        let sources = Listing::next_chunk(input.global_state()?, output.capacity()?, read_data_sources)?;
         let columns: [fn(&DataSource) -> &str; 3] = [
             |source| &source.name,
             |source| &source.description,
@@ -89,11 +88,7 @@ fn read_data_sources() -> Result<Vec<DataSource>> {
 }
 
 /// Reads the sources from `first` on. The list can change between reading the lengths and the names.
-fn read_kind(
-    environment: &Environment,
-    first: SQLUSMALLINT,
-    kind: &'static str,
-) -> Result<Vec<DataSource>> {
+fn read_kind(environment: &Environment, first: SQLUSMALLINT, kind: &'static str) -> Result<Vec<DataSource>> {
     const ATTEMPTS: usize = 4;
     for _ in 0..ATTEMPTS {
         let lengths = read_lengths(environment, first)?;
@@ -132,8 +127,7 @@ fn read_lengths(environment: &Environment, first: SQLUSMALLINT) -> Result<Vec<[u
         if ret == SQL_NO_DATA {
             break;
         }
-        let (Ok(name), Ok(description)) = (usize::try_from(name), usize::try_from(description))
-        else {
+        let (Ok(name), Ok(description)) = (usize::try_from(name), usize::try_from(description)) else {
             return Err(environment.error("'SQLDataSourcesW' length failed", ret));
         };
         lengths.push([name, description]);
@@ -172,9 +166,7 @@ fn read_names(
         if !SQL_SUCCEEDED(ret) {
             return Err(environment.error("'SQLDataSourcesW' failed", ret));
         }
-        if actual_name as usize != *name_length
-            || actual_description as usize != *description_length
-        {
+        if actual_name as usize != *name_length || actual_description as usize != *description_length {
             return Ok(None);
         }
         sources.push(DataSource {

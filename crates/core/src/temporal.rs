@@ -34,8 +34,7 @@ impl Date {
         let days = i64::from(days) + 719_468;
         let era = days.div_euclid(146_097);
         let day_of_era = days.rem_euclid(146_097);
-        let year_of_era =
-            (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+        let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
         let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
         let shifted_month = (5 * day_of_year + 2) / 153;
 
@@ -148,10 +147,7 @@ mod tests {
     #[test]
     fn keeps_the_end_of_the_day() {
         let time = Time::from_micros(MICROS_PER_DAY);
-        assert_eq!(
-            (time.hour, time.minute, time.second, time.micros),
-            (24, 0, 0, 0)
-        );
+        assert_eq!((time.hour, time.minute, time.second, time.micros), (24, 0, 0, 0));
         assert_eq!(time.to_micros(), MICROS_PER_DAY);
     }
 }

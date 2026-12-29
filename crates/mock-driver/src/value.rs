@@ -64,9 +64,7 @@ pub fn parse_wide(text: &str) -> Option<Vec<u16>> {
 }
 
 pub fn parse_date(text: &str) -> Option<Date> {
-    let (negative, digits) = text
-        .strip_prefix('-')
-        .map_or((false, text), |rest| (true, rest));
+    let (negative, digits) = text.strip_prefix('-').map_or((false, text), |rest| (true, rest));
     let mut parts = digits.split('-');
     let year: i16 = parts.next()?.parse().ok()?;
     let date = Date {
@@ -106,8 +104,7 @@ pub fn parse_timestamp(text: &str) -> Option<Value> {
                 _ => return None,
             };
             let (hours, minutes) = clock.split_once(':')?;
-            let minutes =
-                hours.parse::<i16>().ok()?.checked_mul(60)? + minutes.parse::<i16>().ok()?;
+            let minutes = hours.parse::<i16>().ok()?.checked_mul(60)? + minutes.parse::<i16>().ok()?;
             Value::TimestampOffset(date, time, sign * minutes)
         }
     };
@@ -129,9 +126,7 @@ struct Decimal {
 impl Decimal {
     fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
-        let (negative, text) = text
-            .strip_prefix('-')
-            .map_or((false, text), |rest| (true, rest));
+        let (negative, text) = text.strip_prefix('-').map_or((false, text), |rest| (true, rest));
         let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
         let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
         let digits = format!("{integer}{fraction}");
@@ -151,10 +146,7 @@ impl Decimal {
         let mut digits = self.digits.clone();
         let mut truncated = false;
         if scale >= self.scale {
-            digits.extend(std::iter::repeat_n(
-                '0',
-                usize::try_from(scale - self.scale).ok()?,
-            ));
+            digits.extend(std::iter::repeat_n('0', usize::try_from(scale - self.scale).ok()?));
         } else {
             let extra = usize::try_from(self.scale - scale).ok()?;
             let dropped = digits.split_off(digits.len().saturating_sub(extra));
@@ -198,21 +190,13 @@ impl std::fmt::Display for Date {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let sign = if self.year < 0 { "-" } else { "" };
         let year = self.year.unsigned_abs();
-        write!(
-            formatter,
-            "{sign}{year:04}-{:02}-{:02}",
-            self.month, self.day
-        )
+        write!(formatter, "{sign}{year:04}-{:02}-{:02}", self.month, self.day)
     }
 }
 
 impl std::fmt::Display for Time {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "{:02}:{:02}:{:02}",
-            self.hour, self.minute, self.second
-        )?;
+        write!(formatter, "{:02}:{:02}:{:02}", self.hour, self.minute, self.second)?;
         if self.nanos != 0 {
             write!(formatter, ".{:09}", self.nanos)?;
         }
@@ -234,11 +218,7 @@ impl Value {
             Self::TimestampOffset(date, time, offset) => {
                 let sign = if *offset < 0 { '-' } else { '+' };
                 let minutes = offset.unsigned_abs();
-                format!(
-                    "{date} {time} {sign}{:02}:{:02}",
-                    minutes / 60,
-                    minutes % 60
-                )
+                format!("{date} {time} {sign}{:02}:{:02}", minutes / 60, minutes % 60)
             }
             Self::Guid(bytes) => {
                 let mut text = hex(bytes);
@@ -263,10 +243,7 @@ impl Value {
             Self::Timestamp(..) | Self::TimestampOffset(..) => "ts",
             Self::Guid(_) => "g",
         };
-        format!(
-            "{prefix}'{}'",
-            self.text().unwrap_or_default().replace('\'', "''")
-        )
+        format!("{prefix}'{}'", self.text().unwrap_or_default().replace('\'', "''"))
     }
 }
 
@@ -317,9 +294,7 @@ pub struct Conversion {
 pub fn default_c_type(sql_type: SQLSMALLINT) -> SQLSMALLINT {
     match sql_type {
         SQL_WCHAR | SQL_WVARCHAR | SQL_WLONGVARCHAR => SQL_C_WCHAR,
-        SQL_BINARY | SQL_VARBINARY | SQL_LONGVARBINARY | SQL_SS_TIME2 | SQL_SS_TIMESTAMPOFFSET => {
-            SQL_C_BINARY
-        }
+        SQL_BINARY | SQL_VARBINARY | SQL_LONGVARBINARY | SQL_SS_TIME2 | SQL_SS_TIMESTAMPOFFSET => SQL_C_BINARY,
         SQL_BIT => SQL_C_BIT,
         SQL_TINYINT => SQL_C_STINYINT,
         SQL_SMALLINT => SQL_C_SSHORT,
@@ -340,10 +315,7 @@ fn out_of_range() -> Diagnostic {
 }
 
 fn invalid_text() -> Diagnostic {
-    Diagnostic::new(
-        "22018",
-        "[Mock] Invalid character value for cast specification",
-    )
+    Diagnostic::new("22018", "[Mock] Invalid character value for cast specification")
 }
 
 fn date_bytes(date: Date) -> Vec<u8> {
@@ -356,26 +328,15 @@ fn date_bytes(date: Date) -> Vec<u8> {
 }
 
 fn clock_bytes(time: Time) -> Vec<u8> {
-    [time.hour, time.minute, time.second]
-        .map(u16::to_ne_bytes)
-        .concat()
+    [time.hour, time.minute, time.second].map(u16::to_ne_bytes).concat()
 }
 
 fn timestamp_bytes(date: Date, time: Time) -> Vec<u8> {
-    [
-        date_bytes(date),
-        clock_bytes(time),
-        time.nanos.to_ne_bytes().to_vec(),
-    ]
-    .concat()
+    [date_bytes(date), clock_bytes(time), time.nanos.to_ne_bytes().to_vec()].concat()
 }
 
 pub fn numeric_bytes(numeric: &SQL_NUMERIC_STRUCT) -> Vec<u8> {
-    let mut bytes = vec![
-        numeric.precision,
-        numeric.scale.to_ne_bytes()[0],
-        numeric.sign,
-    ];
+    let mut bytes = vec![numeric.precision, numeric.scale.to_ne_bytes()[0], numeric.sign];
     bytes.extend(numeric.val);
     bytes
 }
@@ -403,77 +364,65 @@ impl Value {
                 format!("[Mock] Restricted data type attribute violation, target {target}"),
             )
         };
-        let encoded =
-            match conversion.c_type {
-                SQL_C_CHAR => Encoded {
-                    bytes: self.text().unwrap_or_default().into_bytes(),
-                    layout: Layout::Characters(1),
+        let encoded = match conversion.c_type {
+            SQL_C_CHAR => Encoded {
+                bytes: self.text().unwrap_or_default().into_bytes(),
+                layout: Layout::Characters(1),
+                warning: None,
+            },
+            SQL_C_WCHAR => {
+                let units = match self {
+                    Self::Wide(units) => units.clone(),
+                    _ => self.text().unwrap_or_default().encode_utf16().collect(),
+                };
+                Encoded {
+                    bytes: units.into_iter().flat_map(u16::to_ne_bytes).collect(),
+                    layout: Layout::Characters(2),
                     warning: None,
-                },
-                SQL_C_WCHAR => {
-                    let units = match self {
-                        Self::Wide(units) => units.clone(),
-                        _ => self.text().unwrap_or_default().encode_utf16().collect(),
-                    };
-                    Encoded {
-                        bytes: units.into_iter().flat_map(u16::to_ne_bytes).collect(),
-                        layout: Layout::Characters(2),
-                        warning: None,
-                    }
                 }
-                SQL_C_BINARY => Encoded {
-                    bytes: self
-                        .encode_binary(conversion.sql_type)
-                        .ok_or_else(unsupported)?,
-                    layout: Layout::Bytes,
-                    warning: None,
-                },
-                SQL_C_NUMERIC => self.encode_numeric(conversion.numeric)?,
-                SQL_C_FLOAT => {
-                    let number = self.float()?;
-                    let single = number as f32;
-                    if single.is_infinite() && number.is_finite() {
-                        return Err(out_of_range());
-                    }
-                    Encoded::fixed(single.to_ne_bytes())
+            }
+            SQL_C_BINARY => Encoded {
+                bytes: self.encode_binary(conversion.sql_type).ok_or_else(unsupported)?,
+                layout: Layout::Bytes,
+                warning: None,
+            },
+            SQL_C_NUMERIC => self.encode_numeric(conversion.numeric)?,
+            SQL_C_FLOAT => {
+                let number = self.float()?;
+                let single = number as f32;
+                if single.is_infinite() && number.is_finite() {
+                    return Err(out_of_range());
                 }
-                SQL_C_DOUBLE => Encoded::fixed(self.float()?.to_ne_bytes()),
-                SQL_C_TYPE_DATE => match self {
-                    Self::Date(date) => Encoded::fixed(date_bytes(*date)),
-                    Self::Timestamp(date, time) | Self::TimestampOffset(date, time, _) => {
-                        Encoded::fixed(date_bytes(*date)).warning_if(
-                            *time != Time::default(),
-                            "01S07",
-                            "[Mock] Fractional truncation",
-                        )
-                    }
-                    Self::Text(text) => {
-                        Encoded::fixed(date_bytes(parse_date(text).ok_or_else(invalid_text)?))
-                    }
-                    _ => return Err(unsupported()),
-                },
-                SQL_C_TYPE_TIME => match self {
-                    Self::Time(time)
-                    | Self::Timestamp(_, time)
-                    | Self::TimestampOffset(_, time, _) => Encoded::fixed(clock_bytes(*time))
-                        .warning_if(time.nanos != 0, "01S07", "[Mock] Fractional truncation"),
-                    _ => return Err(unsupported()),
-                },
-                SQL_C_TYPE_TIMESTAMP => match self {
-                    Self::Date(date) => Encoded::fixed(timestamp_bytes(*date, Time::default())),
-                    Self::Timestamp(date, time) | Self::TimestampOffset(date, time, _) => {
-                        Encoded::fixed(timestamp_bytes(*date, *time))
-                    }
-                    _ => return Err(unsupported()),
-                },
-                SQL_C_GUID => match self {
-                    Self::Guid(guid) => Encoded::fixed(guid_bytes(guid)),
-                    _ => return Err(unsupported()),
-                },
-                _ => self
-                    .encode_integer(conversion.c_type)?
-                    .ok_or_else(unsupported)?,
-            };
+                Encoded::fixed(single.to_ne_bytes())
+            }
+            SQL_C_DOUBLE => Encoded::fixed(self.float()?.to_ne_bytes()),
+            SQL_C_TYPE_DATE => match self {
+                Self::Date(date) => Encoded::fixed(date_bytes(*date)),
+                Self::Timestamp(date, time) | Self::TimestampOffset(date, time, _) => Encoded::fixed(date_bytes(*date))
+                    .warning_if(*time != Time::default(), "01S07", "[Mock] Fractional truncation"),
+                Self::Text(text) => Encoded::fixed(date_bytes(parse_date(text).ok_or_else(invalid_text)?)),
+                _ => return Err(unsupported()),
+            },
+            SQL_C_TYPE_TIME => match self {
+                Self::Time(time) | Self::Timestamp(_, time) | Self::TimestampOffset(_, time, _) => Encoded::fixed(
+                    clock_bytes(*time),
+                )
+                .warning_if(time.nanos != 0, "01S07", "[Mock] Fractional truncation"),
+                _ => return Err(unsupported()),
+            },
+            SQL_C_TYPE_TIMESTAMP => match self {
+                Self::Date(date) => Encoded::fixed(timestamp_bytes(*date, Time::default())),
+                Self::Timestamp(date, time) | Self::TimestampOffset(date, time, _) => {
+                    Encoded::fixed(timestamp_bytes(*date, *time))
+                }
+                _ => return Err(unsupported()),
+            },
+            SQL_C_GUID => match self {
+                Self::Guid(guid) => Encoded::fixed(guid_bytes(guid)),
+                _ => return Err(unsupported()),
+            },
+            _ => self.encode_integer(conversion.c_type)?.ok_or_else(unsupported)?,
+        };
         Ok(Some(encoded))
     }
 
@@ -482,12 +431,9 @@ impl Value {
             Self::Binary(bytes) => bytes.clone(),
             Self::Text(text) => text.clone().into_bytes(),
             Self::Guid(guid) => guid_bytes(guid),
-            Self::Time(time) if sql_type == SQL_SS_TIME2 => [
-                clock_bytes(*time),
-                vec![0; 2],
-                time.nanos.to_ne_bytes().to_vec(),
-            ]
-            .concat(),
+            Self::Time(time) if sql_type == SQL_SS_TIME2 => {
+                [clock_bytes(*time), vec![0; 2], time.nanos.to_ne_bytes().to_vec()].concat()
+            }
             Self::TimestampOffset(date, time, offset) if sql_type == SQL_SS_TIMESTAMPOFFSET => {
                 let mut bytes = timestamp_bytes(*date, *time);
                 bytes.extend((offset / 60).to_ne_bytes());
@@ -499,10 +445,7 @@ impl Value {
     }
 
     fn decimal(&self) -> Result<Decimal, Diagnostic> {
-        self.text()
-            .as_deref()
-            .and_then(Decimal::parse)
-            .ok_or_else(invalid_text)
+        self.text().as_deref().and_then(Decimal::parse).ok_or_else(invalid_text)
     }
 
     fn float(&self) -> Result<f64, Diagnostic> {
@@ -520,10 +463,7 @@ impl Value {
         let decimal = self.decimal()?;
         let (precision, scale) = match requested {
             Some(requested) => requested,
-            None => (
-                38,
-                i8::try_from(decimal.scale.max(0)).map_err(|_| out_of_range())?,
-            ),
+            None => (38, i8::try_from(decimal.scale.max(0)).map_err(|_| out_of_range())?),
         };
         let (unscaled, truncated) = decimal.rescale(scale.into()).ok_or_else(out_of_range)?;
         let numeric = SQL_NUMERIC_STRUCT {
@@ -532,22 +472,13 @@ impl Value {
             sign: u8::from(!decimal.negative),
             val: unscaled.to_le_bytes(),
         };
-        Ok(Encoded::fixed(numeric_bytes(&numeric)).warning_if(
-            truncated,
-            "01S07",
-            "[Mock] Fractional truncation",
-        ))
+        Ok(Encoded::fixed(numeric_bytes(&numeric)).warning_if(truncated, "01S07", "[Mock] Fractional truncation"))
     }
 
     /// Converts to an integer or bit type, `None` when the C type is none.
     fn encode_integer(&self, c_type: SQLSMALLINT) -> Result<Option<Encoded>, Diagnostic> {
-        fn bytes<T: TryFrom<i128>, const N: usize>(
-            number: i128,
-            to_bytes: fn(T) -> [u8; N],
-        ) -> Option<Vec<u8>> {
-            T::try_from(number)
-                .ok()
-                .map(|number| to_bytes(number).to_vec())
+        fn bytes<T: TryFrom<i128>, const N: usize>(number: i128, to_bytes: fn(T) -> [u8; N]) -> Option<Vec<u8>> {
+            T::try_from(number).ok().map(|number| to_bytes(number).to_vec())
         }
         let convert: fn(i128) -> Option<Vec<u8>> = match c_type {
             SQL_C_BIT => |number| matches!(number, 0 | 1).then(|| vec![u8::from(number == 1)]),
@@ -564,11 +495,7 @@ impl Value {
         let decimal = self.decimal()?;
         let (unscaled, truncated) = decimal.rescale(0).ok_or_else(out_of_range)?;
         let magnitude = i128::try_from(unscaled).map_err(|_| out_of_range())?;
-        let number = if decimal.negative {
-            -magnitude
-        } else {
-            magnitude
-        };
+        let number = if decimal.negative { -magnitude } else { magnitude };
         let encoded = Encoded::fixed(convert(number).ok_or_else(out_of_range)?);
         Ok(Some(encoded.warning_if(
             truncated,
@@ -739,11 +666,7 @@ mod tests {
         );
         let guid = parse_guid("00112233-4455-6677-8899-aabbccddeeff").unwrap();
         round_trip(&Value::Guid(guid), SQL_C_GUID, SQL_GUID);
-        round_trip(
-            &Value::Text("grüße 😀".to_owned()),
-            SQL_C_WCHAR,
-            SQL_WVARCHAR,
-        );
+        round_trip(&Value::Text("grüße 😀".to_owned()), SQL_C_WCHAR, SQL_WVARCHAR);
         round_trip(&number("-9223372036854775808"), SQL_C_SBIGINT, SQL_BIGINT);
         round_trip(&number("1.5"), SQL_C_FLOAT, SQL_REAL);
     }
@@ -751,10 +674,7 @@ mod tests {
     #[test]
     fn integers_are_checked_for_their_range() {
         assert_eq!(encode(&number("255"), SQL_C_UTINYINT), Ok(vec![255]));
-        assert_eq!(
-            encode(&number("256"), SQL_C_UTINYINT),
-            Err("22003".to_owned())
-        );
+        assert_eq!(encode(&number("256"), SQL_C_UTINYINT), Err("22003".to_owned()));
         assert_eq!(encode(&number("-1"), SQL_C_ULONG), Err("22003".to_owned()));
         assert_eq!(encode(&number("2"), SQL_C_BIT), Err("22003".to_owned()));
         assert_eq!(encode(&number("1e2"), SQL_C_STINYINT), Ok(vec![100]));
@@ -763,10 +683,7 @@ mod tests {
             Err("22018".to_owned())
         );
         assert_eq!(encode(&number("1"), SQL_C_GUID), Err("07006".to_owned()));
-        assert_eq!(
-            encode(&number("1e300"), SQL_C_FLOAT),
-            Err("22003".to_owned())
-        );
+        assert_eq!(encode(&number("1e300"), SQL_C_FLOAT), Err("22003".to_owned()));
         let truncated = encode_as(&number("7.5"), SQL_C_SLONG, SQL_INTEGER, None).unwrap();
         assert_eq!(truncated.warning.unwrap().state, "01S07");
     }
@@ -774,19 +691,13 @@ mod tests {
     fn numeric(value: &Value, requested: Option<(u8, i8)>) -> (String, Option<String>) {
         let encoded = encode_as(value, SQL_C_NUMERIC, SQL_NUMERIC, requested).unwrap();
         let decoded = decode(&encoded.bytes, SQL_C_NUMERIC, SQL_NUMERIC).unwrap();
-        (
-            decoded.text().unwrap(),
-            encoded.warning.map(|warning| warning.state),
-        )
+        (decoded.text().unwrap(), encoded.warning.map(|warning| warning.state))
     }
 
     #[test]
     fn numerics_take_the_requested_scale() {
         assert_eq!(numeric(&number("-1.50"), None), ("-1.50".to_owned(), None));
-        assert_eq!(
-            numeric(&number("-1.5"), Some((10, 3))),
-            ("-1.500".to_owned(), None)
-        );
+        assert_eq!(numeric(&number("-1.5"), Some((10, 3))), ("-1.500".to_owned(), None));
         let truncated = Some("01S07".to_owned());
         assert_eq!(
             numeric(&number("1.2345"), Some((10, 3))),
@@ -801,10 +712,7 @@ mod tests {
             val: 7_u128.to_le_bytes(),
         });
         assert_eq!(numeric(&raw, Some((10, 3))), ("-700".to_owned(), None));
-        assert_eq!(
-            encode(&number("1e39"), SQL_C_NUMERIC),
-            Err("22003".to_owned())
-        );
+        assert_eq!(encode(&number("1e39"), SQL_C_NUMERIC), Err("22003".to_owned()));
     }
 
     #[test]
@@ -814,10 +722,7 @@ mod tests {
         assert_eq!(Value::Text("it's".to_owned()).literal(), "'it''s'");
         assert_eq!(Value::Binary(vec![0, 255]).literal(), "x'00FF'");
         let timestamp = parse_timestamp("2020-01-02 03:04:05.5 -01:30").unwrap();
-        assert_eq!(
-            timestamp.literal(),
-            "ts'2020-01-02 03:04:05.500000000 -01:30'"
-        );
+        assert_eq!(timestamp.literal(), "ts'2020-01-02 03:04:05.500000000 -01:30'");
     }
 
     #[test]

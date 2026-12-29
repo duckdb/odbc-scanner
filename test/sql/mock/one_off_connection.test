@@ -1,0 +1,66 @@
+# name: test/sql/mock/one_off_connection.test
+# description: connections that are opened for one call, or closed by it
+# group: [mock]
+
+require odbc_scanner
+
+require-env ODBC_MOCK_DRIVER
+
+loop i 0 20
+
+query I
+FROM odbc_query('Driver=${ODBC_MOCK_DRIVER}', 'COLUMNS a INTEGER; ROWS 3000 rownum') LIMIT 1
+----
+1
+
+query II
+SELECT completed, rows_processed FROM odbc_copy('Driver=${ODBC_MOCK_DRIVER}', source_query='SELECT 1 AS a', dest_table='t')
+----
+true	1
+
+endloop
+
+statement error
+FROM odbc_query('Driver=${ODBC_MOCK_DRIVER}', 'COLUMNS a INTEGER; ROW 1; FAIL SQLFetch ''HY000'' 1 ''broken''')
+----
+broken
+
+# a query that closes its connection runs once
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement ok
+PREPARE q AS FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER; ROW 1', close_connection=TRUE)
+
+query I
+EXECUTE q
+----
+1
+
+statement error
+EXECUTE q
+----
+ODBC connection not found
+
+statement ok
+DEALLOCATE q
+
+# closing a connection that a prepared query belongs to
+
+statement ok
+SET VARIABLE conn = odbc_connect('Driver=${ODBC_MOCK_DRIVER}')
+
+statement ok
+PREPARE q AS FROM odbc_query(getvariable('conn'), 'COLUMNS a INTEGER; ROW 1')
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
+
+statement error
+EXECUTE q
+----
+ODBC connection not found
+
+statement ok
+DEALLOCATE q

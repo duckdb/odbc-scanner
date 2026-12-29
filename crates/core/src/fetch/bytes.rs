@@ -36,9 +36,7 @@ impl BlobFetcher {
             .data(self.index, SQL_C_BINARY, &mut self.values.buffer[start..])
             .map_err(|ret| {
                 let index = self.index;
-                let what = format!(
-                    "'SQLGetData' for VARBINARY failed, column index: {index}, query: '{query}'"
-                );
+                let what = format!("'SQLGetData' for VARBINARY failed, column index: {index}, query: '{query}'");
                 statement.error(what, ret)
             })?;
 
@@ -61,9 +59,7 @@ impl BlobFetcher {
 
     /// Reads the rest of a value whose length is known.
     fn read_tail(&mut self, source: Source<'_>, start: usize, byte_len: SQLLEN) -> Result<()> {
-        let Source {
-            statement, query, ..
-        } = source;
+        let Source { statement, query, .. } = source;
         let head = self.values.buffer.len() - start;
         let length = self.length(byte_len, query)?;
         let expected = length
@@ -93,9 +89,7 @@ impl BlobFetcher {
 
     /// Reads the rest of a value whose length is unknown, in parts of growing size.
     fn read_parts(&mut self, source: Source<'_>, start: usize) -> Result<()> {
-        let Source {
-            statement, query, ..
-        } = source;
+        let Source { statement, query, .. } = source;
         for number in 1.. {
             let written = self.values.buffer.len() - start;
             self.values.buffer.resize(start + written * 2, 0);
@@ -120,9 +114,7 @@ impl BlobFetcher {
 
     /// Reads the value from its start into a buffer of the right size.
     fn read_again(&mut self, source: Source<'_>, start: usize, byte_len: SQLLEN) -> Result<()> {
-        let Source {
-            statement, query, ..
-        } = source;
+        let Source { statement, query, .. } = source;
         let length = self.length(byte_len, query)?;
         self.values.buffer.resize(start + length, 0);
         let part = statement
@@ -147,8 +139,7 @@ impl BlobFetcher {
     }
 
     fn length(&self, byte_len: SQLLEN, query: &str) -> Result<usize> {
-        usize::try_from(byte_len)
-            .map_err(|_| invalid_length("VARBINARY", byte_len, self.index, query))
+        usize::try_from(byte_len).map_err(|_| invalid_length("VARBINARY", byte_len, self.index, query))
     }
 }
 

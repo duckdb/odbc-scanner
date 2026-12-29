@@ -8,8 +8,8 @@ use duckdb_neo::{
     data_chunk::DataChunk,
     signature::{FunctionDocumentationBuilder, SignatureBuilder},
     table_function::{
-        DataSourceResult, TableBindInput, TableExecInput, TableFunctionBuilder,
-        TableFunctionCallbacks, TableInitGlobalInput,
+        DataSourceResult, TableBindInput, TableExecInput, TableFunctionBuilder, TableFunctionCallbacks,
+        TableInitGlobalInput,
     },
     types::Any,
     vector::Unknown,
@@ -19,9 +19,8 @@ use super::CATEGORY;
 use crate::{
     arguments::{binder_error, constant, named, named_any, optional, optional_any, positional},
     column::{Column, check_same},
-    connection::{Cancellable, ConnectionArgument, Lease, verify_external_access},
+    connection::{Cancellable, ConnectionArgument, ConnectionStatement, Lease, verify_external_access},
     fetch::{ColumnFetcher, Source, column_fetcher},
-    odbc::Statement,
     param::{ParamSet, expected_types},
     quirks::Quirks,
 };
@@ -55,11 +54,10 @@ struct BoundQuery {
     execution: Arc<Mutex<Execution>>,
 }
 
-/// The prepared statement and the buffers it reads from and writes to. Fields drop in order, so the statement goes
-/// before the buffers it is bound to.
+/// The prepared statement and the buffers it reads from and writes to.
 struct Execution {
     /// `None` once the connection was closed.
-    statement: Option<Statement>,
+    statement: Option<ConnectionStatement>,
     query: String,
     quirks: Quirks,
     params: ParamSet,
@@ -107,11 +105,7 @@ impl TableFunctionCallbacks for Query {
         bind(context, &input).map_err(binder_error)
     }
 
-    fn init_global_state(
-        &self,
-        _context: &Context,
-        input: TableInitGlobalInput<'_, Self>,
-    ) -> Result<Option<Scan>> {
+    fn init_global_state(&self, _context: &Context, input: TableInitGlobalInput<'_, Self>) -> Result<Option<Scan>> {
         let bound = input.bind_data()?;
         let id = bound.connection_id;
         let not_found = || {
@@ -165,18 +159,17 @@ fn bind(context: &Context, input: &TableBindInput<'_>) -> Result<BoundQuery> {
     verify_external_access(context)?;
     let arguments = input.arguments();
     let connection = ConnectionArgument::resolve("odbc_query", &constant(arguments, 0)?)?;
-    let query: String = constant(arguments, 1)?.get()?.ok_or_else(|| {
-        Error::invalid_input("'odbc_query' error: specified SQL query must be not NULL")
-    })?;
+    let query: String = constant(arguments, 1)?
+        .get()?
+        .ok_or_else(|| Error::invalid_input("'odbc_query' error: specified SQL query must be not NULL"))?;
 
-    let statement = connection.lease.connection().statement()?;
+    let statement = connection.lease.statement()?;
     statement
         .prepare(&query)
         .map_err(|ret| statement.error(format!("'SQLPrepare' failed, query: '{query}'"), ret))?;
 
     let ignore_exec_failure = named(arguments, "ignore_exec_failure")?.unwrap_or(false);
-    let close_connection =
-        connection.close_after("odbc_query", named(arguments, "close_connection")?)?;
+    let close_connection = connection.close_after("odbc_query", named(arguments, "close_connection")?)?;
     let quirks = Quirks::resolve(connection.lease.connection().dbms(), arguments)?;
     let params = named_any(arguments, "params")?
         .map(|params| ParamSet::from_struct(&params, &quirks))
@@ -230,13 +223,11 @@ impl Execution {
         let statement = statement.as_ref().ok_or_else(closed)?;
 
         params.forget_bindings();
-        // SAFETY: the parameters live next to the statement, which is freed first, and are not resized.
+        // SAFETY: the parameters live next to the statement, and are not resized.
         unsafe { params.bind(statement, quirks, query)? };
         if quirks.reset_stmt_before_execute {
             statement.close_cursor().map_err(|ret| {
-                let what = format!(
-                    "'SQLFreeStmt' with SQL_CLOSE (reset_stmt_before_execute) failed, query: '{query}'"
-                );
+                let what = format!("'SQLFreeStmt' with SQL_CLOSE (reset_stmt_before_execute) failed, query: '{query}'");
                 statement.error(what, ret)
             })?;
         }
@@ -248,18 +239,11 @@ impl Execution {
             return Err(statement.error(format!("'SQLExecute' failed, query: '{query}'"), ret));
         }
 
-        check_same(
-            &bound.columns,
-            &Column::describe_all(statement, query)?,
-            query,
-        )?;
+        check_same(&bound.columns, &Column::describe_all(statement, query)?, query)?;
         if bound.columns.is_empty() {
-            let count = statement.changed_rows().map_err(|ret| {
-                statement.error(
-                    format!("'SQLRowCount' failed, DDL/DML query: '{query}'"),
-                    ret,
-                )
-            })?;
+            let count = statement
+                .changed_rows()
+                .map_err(|ret| statement.error(format!("'SQLRowCount' failed, DDL/DML query: '{query}'"), ret))?;
             let mut vector = output.get_vector_at_mut::<i64>(0)?;
             vector.set_size(1)?;
             vector.writer()?.set(0, &(count as i64))?;
@@ -272,7 +256,7 @@ impl Execution {
             quirks,
         };
         for fetcher in fetchers {
-            // SAFETY: the fetchers live next to the statement, which is freed first.
+            // SAFETY: the fetchers live next to the statement, and are boxed.
             unsafe { fetcher.bind(source)? };
         }
         Ok(ScanState::Fetching)
@@ -296,15 +280,11 @@ impl Execution {
         let mut state = ScanState::Fetching;
         for _ in 0..output.capacity()? {
             // SAFETY: the bound columns are live, and the lock on `self` keeps others away from them.
-            let has_row = unsafe { statement.fetch() }.map_err(|ret| {
-                statement.error(format!("'SQLFetch' failed, query: '{query}'"), ret)
-            })?;
+            let has_row = unsafe { statement.fetch() }
+                .map_err(|ret| statement.error(format!("'SQLFetch' failed, query: '{query}'"), ret))?;
             if !has_row {
                 statement.close_cursor().map_err(|ret| {
-                    statement.error(
-                        format!("'SQLFreeStmt' with SQL_CLOSE failed, query: '{query}'"),
-                        ret,
-                    )
+                    statement.error(format!("'SQLFreeStmt' with SQL_CLOSE failed, query: '{query}'"), ret)
                 })?;
                 state = ScanState::Finished;
                 break;

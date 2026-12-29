@@ -18,10 +18,7 @@ fn literal() -> Result<()> {
 fn literal_parameter() -> Result<()> {
     let dbms = require_dbms!(not FlightSql);
     let scanner = Scanner::open()?;
-    let rows = scanner.odbc_query(
-        &dbms.select_date("?", "AS col1"),
-        ", params=row('2020-12-31'::DATE)",
-    )?;
+    let rows = scanner.odbc_query(&dbms.select_date("?", "AS col1"), ", params=row('2020-12-31'::DATE)")?;
     assert_eq!(rows.date(0, 0), Some(DATE));
     Ok(())
 }
@@ -30,8 +27,7 @@ fn literal_parameter() -> Result<()> {
 fn bound_parameter() -> Result<()> {
     let dbms = require_dbms!(not FlightSql);
     let scanner = Scanner::open()?;
-    let statement =
-        scanner.prepare_odbc_query(&dbms.select_date("?", "AS col1"), ", params=row(?)")?;
+    let statement = scanner.prepare_odbc_query(&dbms.select_date("?", "AS col1"), ", params=row(?)")?;
     for days in [DATE, 0, -1] {
         let rows = execute(&statement, &[&DateValue(days)])?;
         assert_eq!(rows.date(0, 0), Some(days));

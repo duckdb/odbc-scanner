@@ -1,7 +1,8 @@
 use std::{
     collections::HashMap,
+    ops::Deref,
     ptr::null_mut,
-    sync::{Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
 use duckdb_neo::{Error, Result, connection::Context, logical_type::LogicalTypeID, value::Value};
@@ -11,8 +12,8 @@ use crate::{
     arguments::type_id,
     dbms::Dbms,
     odbc::{
-        Diagnostics, DriverManager, Environment, Statement, StatementHandle,
-        vendor::SQL_COPT_SS_ACCESS_TOKEN, wide::WideText,
+        Diagnostics, DriverManager, Environment, Statement, StatementHandle, vendor::SQL_COPT_SS_ACCESS_TOKEN,
+        wide::WideText,
     },
 };
 
@@ -22,8 +23,31 @@ const INFO_CAPACITY: usize = 256;
 pub struct Connection {
     handle: ConnectionHandle,
     dbms: Dbms,
-    /// The statements to free before the driver disconnects.
-    statements: Mutex<Vec<Weak<StatementHandle>>>,
+    /// All statements that are not freed yet.
+    statements: Mutex<Vec<Arc<StatementHandle>>>,
+}
+
+/// A statement of an open connection. When it is dropped while others use the connection, its handle is freed as soon
+/// as they are done.
+pub struct ConnectionStatement {
+    statement: Statement,
+    connection_id: i64,
+}
+
+impl Deref for ConnectionStatement {
+    type Target = Statement;
+
+    fn deref(&self) -> &Statement {
+        &self.statement
+    }
+}
+
+impl Drop for ConnectionStatement {
+    fn drop(&mut self) {
+        self.statement.abandon();
+        // Ending a lease frees abandoned statements. If the connection is in use, its user does that.
+        drop(Lease::take(self.connection_id));
+    }
 }
 
 /// An attribute to set before connecting.
@@ -68,9 +92,7 @@ impl ConnectionHandle {
     fn error(&self, what: impl std::fmt::Display, ret: SQLRETURN) -> Error {
         // SAFETY: the handle is live.
         let diagnostics = unsafe { Diagnostics::read(self.manager(), SQL_HANDLE_DBC, self.raw) };
-        Error::invalid_input(format!(
-            "{what}, return: {ret}, diagnostics: '{diagnostics}'"
-        ))
+        Error::invalid_input(format!("{what}, return: {ret}, diagnostics: '{diagnostics}'"))
     }
 
     /// Passes a token for Microsoft Entra ID to the driver of SQL Server. Returns the buffer that holds it: driver
@@ -91,9 +113,8 @@ impl ConnectionHandle {
             )
         };
         if !SQL_SUCCEEDED(ret) {
-            let what = format!(
-                "'SQLSetConnectAttrW' failed for SQL_COPT_SS_ACCESS_TOKEN, connection string: '{masked_url}'"
-            );
+            let what =
+                format!("'SQLSetConnectAttrW' failed for SQL_COPT_SS_ACCESS_TOKEN, connection string: '{masked_url}'");
             return Err(self.error(what, ret));
         }
         Ok(buffer)
@@ -152,8 +173,7 @@ impl ConnectionHandle {
             )
         };
         if !SQL_SUCCEEDED(ret) {
-            let what =
-                format!("'SQLGetInfo' failed for {info_name}, connection string: '{masked_url}'");
+            let what = format!("'SQLGetInfo' failed for {info_name}, connection string: '{masked_url}'");
             return Err(self.error(what, ret));
         }
         let length = usize::try_from(length).unwrap_or(0).min(INFO_CAPACITY - 1);
@@ -200,13 +220,19 @@ impl Connection {
         self.dbms
     }
 
-    pub fn statement(&self) -> Result<Statement> {
-        // SAFETY: the handle is connected, and dropping the connection frees its statements first.
-        let statement = unsafe { Statement::allocate(self.handle.manager(), self.handle.raw)? };
-        let mut statements = lock(&self.statements);
-        statements.retain(|statement| statement.strong_count() > 0);
-        statements.push(statement.downgrade());
-        Ok(statement)
+    fn has_abandoned(&self) -> bool {
+        lock(&self.statements).iter().any(|statement| statement.is_abandoned())
+    }
+
+    /// Frees the statements that were dropped.
+    fn free_abandoned(&self) {
+        lock(&self.statements).retain(|statement| {
+            let keep = !statement.is_abandoned();
+            if !keep {
+                statement.free();
+            }
+            keep
+        });
     }
 
     pub fn autocommit(&self) -> Result<SQLUINTEGER> {
@@ -260,9 +286,7 @@ impl Connection {
                 .SQLEndTran(SQL_HANDLE_DBC, self.handle.raw, completion)
         };
         if !SQL_SUCCEEDED(ret) {
-            return Err(self
-                .handle
-                .error(format!("'SQLEndTran' failed for {name}"), ret));
+            return Err(self.handle.error(format!("'SQLEndTran' failed for {name}"), ret));
         }
         Ok(())
     }
@@ -270,10 +294,7 @@ impl Connection {
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        for statement in lock(&self.statements)
-            .drain(..)
-            .filter_map(|statement| statement.upgrade())
-        {
+        for statement in lock(&self.statements).drain(..) {
             statement.free();
         }
     }
@@ -330,6 +351,17 @@ impl Lease {
             .expect("the lease holds its connection until it ends")
     }
 
+    pub fn statement(&self) -> Result<ConnectionStatement> {
+        let connection = self.connection();
+        // SAFETY: the handle is connected, and dropping the connection frees its statements first.
+        let statement = unsafe { Statement::allocate(connection.handle.manager(), connection.handle.raw)? };
+        lock(&connection.statements).push(Arc::clone(statement.handle()));
+        Ok(ConnectionStatement {
+            statement,
+            connection_id: self.id,
+        })
+    }
+
     pub fn close(mut self) {
         self.connection = None;
     }
@@ -337,10 +369,17 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        if let Some(connection) = self.connection.take() {
-            lock(&IDLE)
-                .get_or_insert_default()
-                .insert(self.id, connection);
+        let Some(connection) = self.connection.take() else {
+            return;
+        };
+        loop {
+            // The registry is not locked during the driver calls, so more statements can be dropped meanwhile.
+            connection.free_abandoned();
+            let mut idle = lock(&IDLE);
+            if !connection.has_abandoned() {
+                idle.get_or_insert_default().insert(self.id, connection);
+                return;
+            }
         }
     }
 }
@@ -354,16 +393,14 @@ impl Cancellable {
     pub fn new(connection_id: i64, statement: &Statement) -> Self {
         lock(&RUNNING)
             .get_or_insert_default()
-            .insert(connection_id, statement.downgrade());
+            .insert(connection_id, Arc::downgrade(statement.handle()));
         Self { connection_id }
     }
 }
 
 impl Drop for Cancellable {
     fn drop(&mut self) {
-        lock(&RUNNING)
-            .get_or_insert_default()
-            .remove(&self.connection_id);
+        lock(&RUNNING).get_or_insert_default().remove(&self.connection_id);
     }
 }
 
@@ -406,10 +443,7 @@ impl ConnectionArgument {
                         "'{function}' error: ODBC connection not found on bind, id: {id}"
                     ))
                 })?;
-                Ok(Self {
-                    lease,
-                    one_off: false,
-                })
+                Ok(Self { lease, one_off: false })
             }
             id => Err(Error::invalid_input(format!(
                 "'{function}' error: invalid first argument specified, type ID: {}, must be either 'BIGINT' as an \
@@ -435,11 +469,7 @@ impl ConnectionArgument {
 /// Fails when `enable_external_access` is off: drivers reach files and hosts past DuckDB's file systems.
 pub fn verify_external_access(context: &Context) -> Result<()> {
     let setting = context.config()?.try_get_value("enable_external_access")?;
-    match setting
-        .map(|(value, _)| value.get::<bool>())
-        .transpose()?
-        .flatten()
-    {
+    match setting.map(|(value, _)| value.get::<bool>()).transpose()?.flatten() {
         Some(false) => Err(Error::invalid_input(
             "ODBC connections cannot be opened when external access is disabled (enable_external_access)",
         )),

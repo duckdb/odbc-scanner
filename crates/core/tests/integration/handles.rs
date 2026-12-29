@@ -3,8 +3,7 @@
 use duckdb_neo::{Parameters, Result};
 
 use crate::common::{
-    Dbms, Rows, Scanner, execute, expect_error, open_instance, query, quoted, require_dbms,
-    skip_extension_file,
+    Dbms, Rows, Scanner, execute, expect_error, open_instance, query, quoted, require_dbms, skip_extension_file,
 };
 
 /// 10000 rows, that are five chunks.
@@ -74,19 +73,10 @@ fn connection_in_use_by_a_running_query() -> Result<()> {
             .query(Scanner::odbc_query_sql(numbers(dbms), ""), Parameters::None)?;
         assert!(result.next_chunk()?.is_some());
 
-        let error = expect_error(query(
-            &other,
-            &format!("FROM odbc_query({handle}, 'SELECT 1')"),
-        ));
-        assert!(
-            error.message.contains("ODBC connection not found on bind"),
-            "{error}"
-        );
+        let error = expect_error(query(&other, &format!("FROM odbc_query({handle}, 'SELECT 1')")));
+        assert!(error.message.contains("ODBC connection not found on bind"), "{error}");
         let error = expect_error(query(&other, &format!("SELECT odbc_commit({handle})")));
-        assert!(
-            error.message.contains("open ODBC connection not found"),
-            "{error}"
-        );
+        assert!(error.message.contains("open ODBC connection not found"), "{error}");
         // A connection in use is not closed
         query(&other, &format!("SELECT odbc_close({handle})"))?;
 
@@ -126,8 +116,7 @@ fn interleaved_statements() -> Result<()> {
 fn failed_execution_of_a_prepared_statement() -> Result<()> {
     require_dbms!(DuckDb | PostgreSql);
     let scanner = Scanner::open()?;
-    let statement =
-        scanner.prepare_odbc_query("SELECT CAST(? AS INTEGER) AS a", ", params=row(?::VARCHAR)")?;
+    let statement = scanner.prepare_odbc_query("SELECT CAST(? AS INTEGER) AS a", ", params=row(?::VARCHAR)")?;
     for _ in 0..2 {
         let error = expect_error(execute(&statement, &[&"foo"]));
         assert!(error.message.contains("'SQLExecute' failed"), "{error}");
@@ -152,10 +141,7 @@ fn statement_dropped_before_the_connection_is_closed() -> Result<()> {
 #[track_caller]
 fn assert_not_found(result: Result<Rows>) {
     let error = expect_error(result);
-    assert!(
-        error.message.contains("ODBC connection not found on"),
-        "{error}"
-    );
+    assert!(error.message.contains("ODBC connection not found on"), "{error}");
 }
 
 #[test]
@@ -184,10 +170,9 @@ fn statement_of_a_closed_connection_with_new_connections() -> Result<()> {
     skip_extension_file!("handles are addresses, that are used again for new connections");
     let scanner = Scanner::open()?;
     let handle = scanner.handle()?;
-    let statement = scanner.connection.prepare(
-        format!("FROM odbc_query({handle}, 'SELECT ''foo'' AS a')"),
-        false,
-    )?;
+    let statement = scanner
+        .connection
+        .prepare(format!("FROM odbc_query({handle}, 'SELECT ''foo'' AS a')"), false)?;
     let others = (0..10)
         .map(|_| {
             scanner.close()?;
@@ -227,10 +212,7 @@ fn connection_string_instead_of_a_handle() -> Result<()> {
     }
     // Prepared, but never executed
     drop(connection.prepare(sql, false)?);
-    let error = expect_error(query(
-        &connection,
-        &format!("FROM odbc_query('{conn_string}', 'FAIL')"),
-    ));
+    let error = expect_error(query(&connection, &format!("FROM odbc_query('{conn_string}', 'FAIL')")));
     assert!(error.message.contains("'FAIL'"), "{error}");
     Ok(())
 }
@@ -247,8 +229,7 @@ fn connection_string_in_odbc_copy() -> Result<()> {
     );
     assert_eq!(query(&connection, &copy)?.i64(0, 0), Some(5000));
     if dbms == Dbms::PostgreSql {
-        let sql =
-            format!("FROM odbc_query('{conn_string}', 'DROP TABLE duckdb_test_one_off_copy')");
+        let sql = format!("FROM odbc_query('{conn_string}', 'DROP TABLE duckdb_test_one_off_copy')");
         query(&connection, &sql)?;
     }
     Ok(())
