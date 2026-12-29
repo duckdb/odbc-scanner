@@ -1,0 +1,131 @@
+# name: test/sql/duckdb/query_results.test
+# description: test for wide, empty and large results of odbc_query() function
+# group: [duckdb_query_results]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+# empty result keeps the columns
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT 42 AS col1, ''foo'' AS col2 WHERE FALSE')
+----
+
+query II
+SELECT count(*), typeof(max(col1)) FROM odbc_query(getvariable('conn'), 'SELECT 42 AS col1 WHERE FALSE')
+----
+0	INTEGER
+
+# row counts around the vector size
+
+foreach rows 1 2047 2048 2049 4096 10000
+
+query IIII
+SELECT count(*), sum(a), count(b), bool_and(b IS NULL OR b = 'v' || a) FROM odbc_query(getvariable('conn'), '
+  SELECT i AS a, CASE WHEN i % 2 = 0 THEN ''v'' || i END AS b FROM range(${rows}) t(i)
+')
+EXCEPT
+SELECT count(*), sum(i), count(CASE WHEN i % 2 = 0 THEN 1 END), TRUE FROM range(${rows}) t(i)
+----
+
+endloop
+
+query I
+SELECT bool_and(a = rn) FROM (
+  SELECT a, row_number() OVER () - 1 AS rn FROM odbc_query(getvariable('conn'), 'SELECT i AS a FROM range(10000) t(i) ORDER BY i')
+)
+----
+true
+
+# result is not fetched to the end
+
+query I
+SELECT a FROM odbc_query(getvariable('conn'), 'SELECT i AS a FROM range(10000) t(i) ORDER BY i') LIMIT 2
+----
+0
+1
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT 42')
+----
+42
+
+# 500 columns
+
+statement ok
+SET VARIABLE wide_sql = (SELECT 'SELECT ' || string_agg(i || '::INTEGER AS c' || i, ', ' ORDER BY i) FROM range(500) t(i))
+
+query III
+SELECT c0, c255, c499 FROM odbc_query(getvariable('conn'), getvariable('wide_sql'))
+----
+0	255	499
+
+query I
+SELECT count(*) FROM (DESCRIBE FROM odbc_query(getvariable('conn'), getvariable('wide_sql')))
+----
+500
+
+query III
+SELECT c0, c255, c499 FROM odbc_query(getvariable('conn'), getvariable('wide_sql'), enable_columns_binding=TRUE)
+----
+0	255	499
+
+# columns with the same name
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT 1 AS a, 2 AS a')
+----
+has duplicate column name "a"
+
+# result used in a join and in a table
+
+query II
+SELECT q.a, r.b FROM odbc_query(getvariable('conn'), 'SELECT i AS a FROM range(5000) t(i)') q
+JOIN (VALUES (3, 'x'), (4999, 'y'), (5000, 'z')) r(a, b) ON q.a = r.a ORDER BY ALL
+----
+3	x
+4999	y
+
+statement ok
+CREATE TABLE copied AS FROM odbc_query(getvariable('conn'), 'SELECT i AS a FROM range(5000) t(i)')
+
+query II
+SELECT count(*), sum(a) FROM copied
+----
+5000	12497500
+
+# all column types bound to buffers
+
+query IIIIIIIIIIIIIIIII
+FROM odbc_query(getvariable('conn'), '
+  SELECT TRUE AS c0, 1::TINYINT AS c1, 2::UTINYINT AS c2, 3::SMALLINT AS c3, 4::USMALLINT AS c4, 5::INTEGER AS c5, 6::UINTEGER AS c6,
+    7::BIGINT AS c7, 8::UBIGINT AS c8, 1.5::FLOAT AS c9, 2.5::DOUBLE AS c10, 1.25::DECIMAL(9,2) AS c11, ''2020-02-29''::DATE AS c12,
+    ''10:11:12''::TIME AS c13, ''2020-02-29 10:11:12.5''::TIMESTAMP AS c14, ''x'' AS c15, ''y''::BLOB AS c16
+', enable_columns_binding=TRUE)
+----
+true	1	2	3	4	5	6	7	8	1.5	2.5	1.25	2020-02-29	10:11:12	2020-02-29 10:11:12.5	x	y
+
+# reused prepared statement
+
+statement ok
+PREPARE query_results_ps AS SELECT count(*), sum(a) FROM odbc_query(getvariable('conn'), 'SELECT i AS a FROM range(5000) t(i)')
+
+query II
+EXECUTE query_results_ps
+----
+5000	12497500
+
+query II
+EXECUTE query_results_ps
+----
+5000	12497500
+
+statement ok
+DEALLOCATE query_results_ps
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

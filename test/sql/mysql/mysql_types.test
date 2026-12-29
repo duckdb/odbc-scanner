@@ -1,0 +1,139 @@
+# name: test/sql/mysql/mysql_types.test
+# description: test for column types with MySQL
+# group: [sql_mysql_types]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+require-env MYSQL_AVAILABLE
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP DATABASE IF EXISTS duckdb_test_types')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CREATE DATABASE duckdb_test_types')
+
+statement ok
+FROM odbc_query(getvariable('conn'), '
+  CREATE TABLE duckdb_test_types.t(id INT, b BOOLEAN, b1 BIT(1), b9 BIT(9), i1 TINYINT, u1 TINYINT UNSIGNED, i2 SMALLINT, u2 SMALLINT UNSIGNED, i3 MEDIUMINT,
+    i4 INT, u4 INT UNSIGNED, i8 BIGINT, u8 BIGINT UNSIGNED, f4 FLOAT, f8 DOUBLE, d DECIMAL(10,2), c CHAR(5), v VARCHAR(50) CHARACTER SET utf8mb4, t LONGTEXT CHARACTER SET utf8mb4,
+    bn BINARY(4), vb VARBINARY(50), bl LONGBLOB, da DATE, tm TIME, dt DATETIME, dt6 DATETIME(6), ts TIMESTAMP NULL, y YEAR, e ENUM(''a'', ''b''), s SET(''a'', ''b''))
+')
+
+query I
+FROM odbc_query(getvariable('conn'), '
+  INSERT INTO duckdb_test_types.t VALUES
+  (1, TRUE, b''1'', b''100000001'', -128, 255, -32768, 65535, -8388608, -2147483648, 4294967295, -9223372036854775808, 18446744073709551615, 1.5, 1e300, -12345678.91,
+    ''abc'', ''é😀'', ''é😀'', ''ab'', x''0001FF'', x''0001FF'', ''2020-02-29'', ''10:11:12'', ''2020-02-29 10:11:12'', ''2020-02-29 10:11:12.123456'', ''2020-02-29 10:11:12'', 2020, ''b'', ''a,b''),
+  (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+  (3, FALSE, b''0'', b''0'', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, '''', '''', '''', '''', '''', '''', ''1000-01-01'', ''00:00:00'', ''1969-12-31 23:59:59'', ''1969-12-31 23:59:59.5'', NULL, 1901, NULL, '''')
+')
+----
+3
+
+query IIIIIIIIIIIIIIIIIIIIIIIIIIIIII
+FROM odbc_query(getvariable('conn'), 'SELECT * FROM duckdb_test_types.t ORDER BY id')
+----
+1	1	true	\x01\x01	-128	255	-32768	65535	-8388608	-2147483648	4294967295	-9223372036854775808	18446744073709551615	1.5	1e+300	-12345678.91	abc	é😀	é😀	ab\x00\x00	\x00\x01\xFF	\x00\x01\xFF	2020-02-29	10:11:12	2020-02-29 10:11:12	2020-02-29 10:11:12.123456	2020-02-29 10:11:12	2020	b	a,b
+2	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL
+3	0	false	\x00\x00	0	0	0	0	0	0	0	0	0	0.0	0.0	0.00	(empty)	(empty)	(empty)	\x00\x00\x00\x00	(empty)	(empty)	1000-01-01	00:00:00	1969-12-31 23:59:59	1969-12-31 23:59:59.5	NULL	1901	NULL	(empty)
+
+query IIIIIIIIIIIIIIIIIIIIIIIIIIIIII
+FROM odbc_query(getvariable('conn'), 'SELECT * FROM duckdb_test_types.t WHERE id < 3 ORDER BY id', enable_columns_binding=TRUE)
+----
+1	1	true	\x01\x01	-128	255	-32768	65535	-8388608	-2147483648	4294967295	-9223372036854775808	18446744073709551615	1.5	1e+300	-12345678.91	abc	é😀	é😀	ab\x00\x00	\x00\x01\xFF	\x00\x01\xFF	2020-02-29	10:11:12	2020-02-29 10:11:12	2020-02-29 10:11:12.123456	2020-02-29 10:11:12	2020	b	a,b
+2	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE FROM odbc_query(getvariable('conn'), 'SELECT * FROM duckdb_test_types.t'))
+----
+id	INTEGER
+b	TINYINT
+b1	BOOLEAN
+b9	BLOB
+i1	TINYINT
+u1	UTINYINT
+i2	SMALLINT
+u2	USMALLINT
+i3	INTEGER
+i4	INTEGER
+u4	UINTEGER
+i8	BIGINT
+u8	UBIGINT
+f4	FLOAT
+f8	DOUBLE
+d	DECIMAL(10,2)
+c	VARCHAR
+v	VARCHAR
+t	VARCHAR
+bn	BLOB
+vb	BLOB
+bl	BLOB
+da	DATE
+tm	TIME
+dt	TIMESTAMP
+dt6	TIMESTAMP
+ts	TIMESTAMP
+y	USMALLINT
+e	VARCHAR
+s	VARCHAR
+
+# before 1970 the fraction is subtracted from the whole seconds
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT id, dt6 FROM duckdb_test_types.t ORDER BY id', timestamp_columns_as_timestamp_ns=TRUE)
+----
+1	2020-02-29 10:11:12.123456
+2	NULL
+3	1969-12-31 23:59:58.5
+
+# DECIMALs fetched as SQL_NUMERIC_STRUCT
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT d FROM duckdb_test_types.t ORDER BY id', decimal_columns_as_chars=FALSE, decimal_columns_precision_through_ard=TRUE)
+----
+-12345678.91
+NULL
+0.00
+
+# without the scale in the descriptor the drivers put integers into the bound SQL_NUMERIC_STRUCT, the fraction is lost
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT d FROM duckdb_test_types.t ORDER BY id', decimal_columns_as_chars=FALSE, enable_columns_binding=TRUE)
+----
+-12345678.00
+NULL
+0.00
+
+# text and binary data longer than the fetch buffers, that are 4096 UTF-16 code units and 8192 bytes
+
+foreach length 4095 4096 4097 8191 8192 8193 5000000
+
+query II
+SELECT a = repeat('a', ${length}), b = repeat('\x00'::BLOB, ${length}) FROM odbc_query(getvariable('conn'), 'SELECT repeat(''a'', ${length}) AS a, repeat(x''00'', ${length}) AS b')
+----
+true	true
+
+endloop
+
+query I
+SELECT a = 'x' || repeat('😀', 5000) FROM odbc_query(getvariable('conn'), 'SELECT concat(''x'', repeat(_utf8mb4''😀'', 5000)) AS a')
+----
+true
+
+# TIME values out of the range of SQL_TIME_STRUCT
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT CAST(''100:11:12'' AS TIME) AS a')
+----
+'SQLGetData' failed, C type: 92, column index: 1
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP DATABASE duckdb_test_types')
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

@@ -1,0 +1,107 @@
+# name: test/sql/duckdb/copy_types.test
+# description: test for source types and mapping of types in odbc_copy()
+# group: [duckdb_copy_types]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+# types that are mapped by default
+
+query III
+SELECT completed, rows_processed, replace(table_ddl, chr(10), '|') FROM odbc_copy(getvariable('conn'),
+  dest_table='duckdb_copy_types',
+  create_table=TRUE,
+  source_query='SELECT TRUE AS c1, 1::TINYINT AS c2, 2::UTINYINT AS c3, 3::SMALLINT AS c4, 4::USMALLINT AS c5, 5::INTEGER AS c6, 6::UINTEGER AS c7')
+----
+true	1	CREATE TABLE duckdb_copy_types (|    "c1" INTEGER,|    "c2" INTEGER,|    "c3" INTEGER,|    "c4" INTEGER,|    "c5" INTEGER,|    "c6" INTEGER,|    "c7" INTEGER|)
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_copy_types')
+
+# all source types that the driver accepts as parameters
+
+statement ok
+CREATE TABLE source_sql AS SELECT '
+  SELECT 1 AS id, (-128)::TINYINT AS i1, 255::UTINYINT AS u1, (-32768)::SMALLINT AS i2, 65535::USMALLINT AS u2,
+    (-2147483648)::INTEGER AS i4, 4294967295::UINTEGER AS u4, (-9223372036854775808)::BIGINT AS i8, 18446744073709551615::UBIGINT AS u8,
+    1.5::FLOAT AS f4, 1e300::DOUBLE AS f8,
+    (-1.234)::DECIMAL(4,3) AS d4, 123456.789::DECIMAL(9,3) AS d9, 123456789012345.123::DECIMAL(18,3) AS d18, (-12345678901234567890123456789012345.123)::DECIMAL(38,3) AS d38,
+    ''é😀'' AS v, ''\x00\x01\xFF''::BLOB AS b, ''2020-02-29''::DATE AS da, ''10:11:12''::TIME AS tm,
+    ''2020-02-29 10:11:12.123456''::TIMESTAMP AS ts, ''1969-12-31 10:11:12.123456789''::TIMESTAMP_NS AS tn, ''2020-02-29 10:11:12+02''::TIMESTAMPTZ AS tz
+  UNION ALL BY NAME SELECT 2 AS id
+  UNION ALL BY NAME SELECT 3 AS id, '''' AS v, 0::TINYINT AS i1, 0::DECIMAL(4,3) AS d4
+  ORDER BY id
+' AS sql
+
+statement ok
+SET VARIABLE column_types = MAP {
+  'DUCKDB_TYPE_TINYINT': 'TINYINT', 'DUCKDB_TYPE_UTINYINT': 'UTINYINT', 'DUCKDB_TYPE_SMALLINT': 'SMALLINT', 'DUCKDB_TYPE_USMALLINT': 'USMALLINT',
+  'DUCKDB_TYPE_UINTEGER': 'UINTEGER', 'DUCKDB_TYPE_BIGINT': 'BIGINT', 'DUCKDB_TYPE_UBIGINT': 'UBIGINT', 'DUCKDB_TYPE_FLOAT': 'FLOAT', 'DUCKDB_TYPE_DOUBLE': 'DOUBLE',
+  'DUCKDB_TYPE_DECIMAL': 'DECIMAL({typmod1},{typmod2})', 'DUCKDB_TYPE_VARCHAR': 'VARCHAR', 'DUCKDB_TYPE_BLOB': 'BLOB', 'DUCKDB_TYPE_DATE': 'DATE',
+  'DUCKDB_TYPE_TIME': 'TIME', 'DUCKDB_TYPE_TIMESTAMP': 'TIMESTAMP', 'DUCKDB_TYPE_TIMESTAMP_NS': 'TIMESTAMP', 'DUCKDB_TYPE_TIMESTAMP_TZ': 'TIMESTAMP'
+}
+
+statement ok
+SET VARIABLE source_sql = (SELECT sql FROM source_sql)
+
+# single row inserts, batches with a tail, a single batch, DECIMALs passed as text
+
+foreach options batch_size=1 batch_size=2 batch_size=16 decimal_params_as_chars=TRUE
+
+query I
+SELECT max(rows_processed) FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_types', create_table=TRUE, column_quotes='',
+  column_types=getvariable('column_types'), source_query=getvariable('source_sql'), ${options})
+----
+3
+
+query IIIIIIIIIIIIIIIIIIIIII
+FROM odbc_query(getvariable('conn'), 'SELECT * FROM duckdb_copy_types ORDER BY id')
+----
+1	-128	255	-32768	65535	-2147483648	4294967295	-9223372036854775808	18446744073709551615	1.5	1e+300	-1.234	123456.789	123456789012345.123	-12345678901234567890123456789012345.123	é😀	\x00\x01\xFF	2020-02-29	10:11:12	2020-02-29 10:11:12.123456	1969-12-31 10:11:12.123456	2020-02-29 08:11:12
+2	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL
+3	0	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	0.000	NULL	NULL	NULL	(empty)	NULL	NULL	NULL	NULL	NULL	NULL
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_copy_types')
+
+endloop
+
+query I
+SELECT replace(table_ddl, chr(10), '|') FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_types', create_table=TRUE,
+  column_types=MAP {'DUCKDB_TYPE_DECIMAL': 'DECIMAL({typmod1},{typmod2})', 'DUCKDB_TYPE_INTEGER': 'VARCHAR'},
+  source_query='SELECT 1.5::DECIMAL(10,1) AS a, 2 AS b')
+----
+CREATE TABLE duckdb_copy_types (|    "a" DECIMAL(10,1),|    "b" VARCHAR|)
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_copy_types')
+
+# more chunks of nullable values of all sizes
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CREATE TABLE duckdb_copy_types(a INTEGER, b VARCHAR, c BLOB)')
+
+query I
+SELECT max(rows_processed) FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_types', source_query='
+  SELECT i::INTEGER AS a, CASE WHEN i % 3 > 0 THEN repeat(''é'', i % 50) END AS b, CASE WHEN i % 5 > 0 THEN repeat(''\x00''::BLOB, i % 5) END AS c
+  FROM range(5000) t(i)
+')
+----
+5000
+
+query IIIIII
+FROM odbc_query(getvariable('conn'), '
+  SELECT count(*), count(b), count(c), sum(length(b))::BIGINT, sum(octet_length(c))::BIGINT, bool_and(a % 3 = 0 OR length(b) = a % 50)::INTEGER FROM duckdb_copy_types
+')
+----
+5000	3333	4000	81667	10000	1
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_copy_types')
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

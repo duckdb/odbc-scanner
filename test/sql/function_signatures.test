@@ -1,0 +1,102 @@
+# name: test/sql/function_signatures.test
+# description: test for signatures of the registered functions
+# group: [sql_function_signatures]
+
+require odbc_scanner
+
+query IIIIII
+SELECT function_name, function_type, return_type, varargs, stability, parameters::VARCHAR || parameter_types::VARCHAR FROM duckdb_functions()
+WHERE function_name LIKE 'odbc\_%' ESCAPE '\' AND function_type = 'scalar' ORDER BY function_name
+----
+odbc_begin_transaction	scalar	VARCHAR	NULL	VOLATILE	[connection][BIGINT]
+odbc_cancel_query	scalar	BOOLEAN	NULL	VOLATILE	[connection][BIGINT]
+odbc_close	scalar	VARCHAR	NULL	VOLATILE	[connection][BIGINT]
+odbc_commit	scalar	VARCHAR	NULL	VOLATILE	[connection][BIGINT]
+odbc_connect	scalar	BIGINT	ANY	VOLATILE	[][]
+odbc_rollback	scalar	VARCHAR	NULL	VOLATILE	[connection][BIGINT]
+
+query II
+SELECT function_name, len(parameters) FROM duckdb_functions()
+WHERE function_name LIKE 'odbc\_%' ESCAPE '\' AND function_type = 'table' ORDER BY function_name
+----
+odbc_copy	22
+odbc_list_data_sources	0
+odbc_list_drivers	0
+odbc_query	20
+
+query II
+SELECT unnest(parameters), unnest(parameter_types) FROM duckdb_functions() WHERE function_name = 'odbc_query'
+----
+connection	ANY
+query	VARCHAR
+ignore_exec_failure	BOOLEAN
+close_connection	BOOLEAN
+params	ANY
+decimal_columns_as_chars	BOOLEAN
+decimal_columns_precision_through_ard	BOOLEAN
+decimal_columns_as_ard_type	BOOLEAN
+decimal_params_as_chars	BOOLEAN
+integral_params_as_decimals	BOOLEAN
+reset_stmt_before_execute	BOOLEAN
+time_params_as_ss_time2	BOOLEAN
+timestamp_columns_as_timestamp_ns	BOOLEAN
+timestamp_columns_with_typename_date_as_date	BOOLEAN
+timestamp_max_fraction_precision	UTINYINT
+timestamp_params_as_sf_timestamp_ntz	BOOLEAN
+timestamptz_params_as_ss_timestampoffset	BOOLEAN
+var_len_data_single_part	BOOLEAN
+var_len_params_long_threshold_bytes	UINTEGER
+enable_columns_binding	BOOLEAN
+
+query II
+SELECT unnest(parameters), unnest(parameter_types) FROM duckdb_functions() WHERE function_name = 'odbc_copy'
+----
+connection	ANY
+source_conn_string	VARCHAR
+source_file	VARCHAR
+source_query	VARCHAR
+source_queries	VARCHAR[]
+source_limit	UBIGINT
+batch_size	UINTEGER
+use_insert_all	BOOLEAN
+use_insert_union	BOOLEAN
+dummy_table_name	VARCHAR
+copy_in_transaction	BOOLEAN
+max_records_in_transaction	UBIGINT
+dest_table	VARCHAR
+dest_query	VARCHAR
+dest_query_single	VARCHAR
+create_table	BOOLEAN
+column_types	MAP(VARCHAR, VARCHAR)
+column_quotes	VARCHAR
+commit_after_create_table	BOOLEAN
+close_connection	BOOLEAN
+decimal_params_as_chars	BOOLEAN
+integral_params_as_decimals	BOOLEAN
+
+# required arguments are positional, optional arguments are named
+
+statement error
+FROM odbc_query(42::BIGINT, 'SELECT 42', TRUE)
+----
+Takes at most 2 positional arguments
+
+statement error
+FROM odbc_query(connection=42::BIGINT, query='SELECT 42')
+----
+Invalid named parameter "connection"
+
+statement error
+SELECT odbc_commit(1, 2)
+----
+Takes at most 1 positional argument
+
+statement error
+SELECT odbc_rollback()
+----
+Required parameter "connection" is missing
+
+statement error
+SELECT odbc_begin_transaction('foo')
+----
+Could not convert string 'foo' to INT64
