@@ -4,6 +4,8 @@ use duckdb_neo::types::DecimalValue;
 use odbc_defs::*;
 
 pub const MAX_PRECISION: u8 = 38;
+/// Any number of this many digits fits an `i64`.
+const MAX_I64_DIGITS: usize = 18;
 
 /// A decimal number as it came from a data source, of any size.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,11 +125,14 @@ impl Number {
         if significant.len() + appended > usize::from(precision) {
             return Err(Misfit::Precision);
         }
-        // At most 38 digits, which fit an i128.
-        let magnitude = significant
-            .bytes()
-            .chain(std::iter::repeat_n(b'0', appended))
-            .fold(0i128, |value, digit| value * 10 + i128::from(digit - b'0'));
+        let digits = significant.bytes().map(|digit| digit - b'0');
+        let digits = digits.chain(std::iter::repeat_n(0, appended));
+        // At most 38 digits, which fit an i128. Most numbers fit an i64, which is faster.
+        let magnitude = if significant.len() + appended <= MAX_I64_DIGITS {
+            digits.fold(0i64, |value, digit| value * 10 + i64::from(digit)).into()
+        } else {
+            digits.fold(0i128, |value, digit| value * 10 + i128::from(digit))
+        };
         Ok(if self.negative { -magnitude } else { magnitude })
     }
 }

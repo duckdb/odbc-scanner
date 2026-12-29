@@ -21,6 +21,7 @@ pub struct DecimalFetcher {
     signature: DecimalSignature,
     exceeds_numeric_struct: bool,
     bound: Box<Bound<SQL_NUMERIC_STRUCT>>,
+    text_part: Box<[u8; TEXT_CAPACITY]>,
     /// Unscaled values.
     rows: Vec<Option<i128>>,
 }
@@ -32,6 +33,7 @@ impl DecimalFetcher {
             signature: odbc_type.decimal,
             exceeds_numeric_struct: odbc_type.exceeds_numeric_struct(),
             bound: Box::default(),
+            text_part: Box::new([0; TEXT_CAPACITY]),
             rows: Vec::new(),
         }
     }
@@ -123,7 +125,7 @@ impl DecimalFetcher {
     }
 
     /// Reads the value as text, in parts when it is long.
-    fn read_text(&self, source: Source<'_>) -> Result<Option<String>> {
+    fn read_text(&mut self, source: Source<'_>) -> Result<Option<String>> {
         const MAX_PART: usize = TEXT_CAPACITY - 1;
         let Source {
             statement,
@@ -132,10 +134,10 @@ impl DecimalFetcher {
         } = source;
         let Place { index, odbc_type } = &self.place;
         let mut text = Vec::new();
-        let mut buffer = [0u8; TEXT_CAPACITY];
+        let buffer = &mut self.text_part;
         loop {
             // SAFETY: the type has no fixed size.
-            let part = match unsafe { statement.data(*index, SQL_C_CHAR, &mut buffer) } {
+            let part = match unsafe { statement.data(*index, SQL_C_CHAR, &mut buffer[..]) } {
                 Ok(part) => part,
                 Err(SQL_NO_DATA) if !text.is_empty() => break,
                 Err(ret) => {
@@ -173,7 +175,9 @@ impl DecimalFetcher {
             }
             text.extend_from_slice(&buffer[..MAX_PART]);
         }
-        Ok(Some(String::from_utf8_lossy(&text).into_owned()))
+        Ok(Some(String::from_utf8(text).unwrap_or_else(|error| {
+            String::from_utf8_lossy(error.as_bytes()).into_owned()
+        })))
     }
 
     fn misfit(&self, source: Source<'_>, reason: &str, value: &str) -> Error {
