@@ -32,7 +32,6 @@ use crate::{
     connection::{
         Connection, ConnectionArgument, ConnectionStatement, Lease, ScanLease, TransactionEnd, verify_external_access,
     },
-    odbc::Statement,
     param::{ParamSet, column_params, expected_types},
     quirks::Quirks,
     sync::lock,
@@ -100,6 +99,16 @@ enum ScanState {
     Finished,
 }
 
+impl ScanState {
+    fn after(copier: Box<Copier>, progress: &Progress) -> Self {
+        if progress.completed {
+            Self::Copied(copier)
+        } else {
+            Self::Copying(copier)
+        }
+    }
+}
+
 impl TableFunctionCallbacks for Copy {
     type BindData = BoundCopy;
     type GlobalState = Scan;
@@ -139,14 +148,16 @@ impl TableFunctionCallbacks for Copy {
                     let progress = copier.copy_chunk(connection, bound)?;
                     Ok((copier, progress))
                 };
-                let copied = roll_back_on_error(copy(), connection, bound, original_autocommit)?;
-                report(copied, output)?
+                let (copier, progress) = roll_back_on_error(copy(), connection, bound, original_autocommit)?;
+                progress.write(output)?;
+                ScanState::after(copier, &progress)
             }
             ScanState::Copying(mut copier) => {
                 let original_autocommit = copier.original_autocommit;
                 let progress = copier.copy_chunk(connection, bound);
                 let progress = roll_back_on_error(progress, connection, bound, original_autocommit)?;
-                report((copier, progress), output)?
+                progress.write(output)?;
+                ScanState::after(copier, &progress)
             }
             ScanState::Copied(copier) => {
                 if bound.options.copy_in_transaction {
@@ -230,35 +241,29 @@ struct Progress {
     create_table: Option<String>,
 }
 
-fn report((copier, progress): (Box<Copier>, Progress), output: &mut DataChunk<'_>) -> Result<ScanState> {
-    macro_rules! write {
-        ($index:literal, $type:ty, $value:expr) => {{
-            let mut vector = output.get_vector_at_mut::<$type>($index)?;
-            vector.set_size(1)?;
-            vector.writer()?.set_option(0, $value)?;
-        }};
+impl Progress {
+    /// Writes the only row of a chunk.
+    fn write(&self, output: &mut DataChunk<'_>) -> Result<()> {
+        macro_rules! write {
+            ($index:literal, $type:ty, $value:expr) => {{
+                let mut vector = output.get_vector_at_mut::<$type>($index)?;
+                vector.set_size(1)?;
+                vector.writer()?.set_option(0, $value)?;
+            }};
+        }
+        write!(0, bool, Some(&self.completed));
+        write!(1, u64, Some(&self.rows));
+        write!(2, f32, Some(&(self.elapsed_seconds as f32)));
+        write!(3, f32, Some(&(self.rows_per_second as f32)));
+        write!(4, String, self.create_table.as_deref());
+        Ok(())
     }
-    write!(0, bool, Some(&progress.completed));
-    write!(1, u64, Some(&progress.rows));
-    write!(2, f32, Some(&(progress.elapsed_seconds as f32)));
-    write!(3, f32, Some(&(progress.rows_per_second as f32)));
-    write!(4, String, progress.create_table.as_deref());
-
-    Ok(if progress.completed {
-        ScanState::Copied(copier)
-    } else {
-        ScanState::Copying(copier)
-    })
 }
 
 /// The state of a running copy.
 struct Copier {
-    statement: ConnectionStatement,
-    insert: String,
-    /// How many rows the prepared statement inserts.
-    prepared_rows: usize,
-    expected_types: Vec<SQLSMALLINT>,
-    /// The parameters of a statement that inserts `prepared_rows`.
+    insert: Insert,
+    /// The parameters of a statement that inserts as many rows as the prepared one.
     batch: ParamSet,
     /// The parameters of a statement that inserts one row at a time.
     single: ParamSet,
@@ -290,10 +295,7 @@ impl Copier {
         }
 
         let mut copier = Self {
-            statement,
-            insert: String::new(),
-            prepared_rows: 0,
-            expected_types: Vec::new(),
+            insert: Insert::new(statement),
             batch: ParamSet::default(),
             single: ParamSet::default(),
             source,
@@ -304,20 +306,15 @@ impl Copier {
             inserted_in_transaction: 0,
         };
         copier.prepare(bound, options.batch_rows(copier.source.chunk_rows()))?;
-        copier.expected_types = expected_types(&copier.statement, &copier.insert)?;
+        copier.insert.describe_parameters()?;
         copier.single.resize(copier.source.columns().len());
         copier.started = Instant::now();
         Ok(copier)
     }
 
     fn prepare(&mut self, bound: &BoundCopy, rows: usize) -> Result<()> {
-        let insert = insert_statement(&bound.options, self.source.columns(), rows)?;
-        self.statement.prepare(&insert).map_err(|ret| {
-            self.statement
-                .error(format!("'SQLPrepare' failed, query: '{insert}'"), ret)
-        })?;
-        self.insert = insert;
-        self.prepared_rows = rows;
+        let query = insert_statement(&bound.options, self.source.columns(), rows)?;
+        self.insert.prepare(query, rows)?;
         self.batch.forget_bindings();
         self.single.forget_bindings();
         Ok(())
@@ -334,9 +331,9 @@ impl Copier {
         let completed = !self.source.next_chunk()?;
         if !completed {
             let batch_rows = bound.options.batch_rows(self.source.chunk_rows());
-            if batch_rows != self.prepared_rows {
+            if batch_rows != self.insert.rows {
                 self.prepare(bound, batch_rows)?;
-                self.expected_types = expected_types(&self.statement, &self.insert)?;
+                self.insert.describe_parameters()?;
             }
         }
 
@@ -370,9 +367,9 @@ impl Copier {
 
         let mut next = 0;
         while next < rows {
-            let batch_rows = self.prepared_rows.min(rows - next);
-            if self.batch.len() != self.prepared_rows * width {
-                self.batch.resize(self.prepared_rows * width);
+            let batch_rows = self.insert.rows.min(rows - next);
+            if self.batch.len() != self.insert.rows * width {
+                self.batch.resize(self.insert.rows * width);
             }
             for row in 0..batch_rows {
                 for (index, column) in columns.iter().enumerate() {
@@ -395,57 +392,75 @@ impl Copier {
 
     /// Inserts the first `rows` rows of the batch. The last rows of a chunk can need another statement.
     fn insert_batch(&mut self, bound: &BoundCopy, rows: usize, width: usize) -> Result<()> {
-        if rows == self.prepared_rows {
-            return self.execute_batch(&bound.quirks);
+        if rows == self.insert.rows {
+            return self.insert.execute(&mut self.batch, &bound.quirks);
         }
 
         self.batch.resize(rows * width);
         let statement_rows = bound.options.batch_rows(rows);
         self.prepare(bound, statement_rows)?;
-        self.expected_types.resize(statement_rows * width, SQL_UNKNOWN_TYPE);
+        self.insert
+            .expected_types
+            .resize(statement_rows * width, SQL_UNKNOWN_TYPE);
         if statement_rows > 1 {
-            return self.execute_batch(&bound.quirks);
+            return self.insert.execute(&mut self.batch, &bound.quirks);
         }
         for row in 0..rows {
             for index in 0..width {
                 self.single.set(index, self.batch.take(row * width + index));
             }
-            execute(
-                &self.statement,
-                &mut self.single,
-                &self.expected_types,
-                &bound.quirks,
-                &self.insert,
-            )?;
+            self.insert.execute(&mut self.single, &bound.quirks)?;
         }
         Ok(())
     }
-
-    fn execute_batch(&mut self, quirks: &Quirks) -> Result<()> {
-        execute(
-            &self.statement,
-            &mut self.batch,
-            &self.expected_types,
-            quirks,
-            &self.insert,
-        )
-    }
 }
 
-fn execute(
-    statement: &Statement,
-    params: &mut ParamSet,
-    expected_types: &[SQLSMALLINT],
-    quirks: &Quirks,
-    query: &str,
-) -> Result<()> {
-    params.expect_types(expected_types, quirks, query)?;
-    // SAFETY: the parameters live next to the statement, and resizing them drops the bindings.
-    unsafe { params.bind(statement, quirks, query)? };
-    // Some drivers cannot end a transaction while the cursor of the last execution is open.
-    statement
-        .close_cursor()
-        .map_err(|ret| statement.error(format!("'SQLFreeStmt' with SQL_CLOSE failed, query: '{query}'"), ret))?;
-    // SAFETY: the bound parameters are live, and `params` is borrowed exclusively.
-    unsafe { statement.execute() }.map_err(|ret| statement.error(format!("'SQLExecute' failed, query: '{query}'"), ret))
+/// The statement that inserts rows.
+struct Insert {
+    statement: ConnectionStatement,
+    query: String,
+    /// How many rows it inserts at once.
+    rows: usize,
+    expected_types: Vec<SQLSMALLINT>,
+}
+
+impl Insert {
+    fn new(statement: ConnectionStatement) -> Self {
+        Self {
+            statement,
+            query: String::new(),
+            rows: 0,
+            expected_types: Vec::new(),
+        }
+    }
+
+    /// The parameters that were bound have to be bound again afterwards.
+    fn prepare(&mut self, query: String, rows: usize) -> Result<()> {
+        self.statement.prepare(&query).map_err(|ret| {
+            self.statement
+                .error(format!("'SQLPrepare' failed, query: '{query}'"), ret)
+        })?;
+        self.query = query;
+        self.rows = rows;
+        Ok(())
+    }
+
+    fn describe_parameters(&mut self) -> Result<()> {
+        self.expected_types = expected_types(&self.statement, &self.query)?;
+        Ok(())
+    }
+
+    fn execute(&self, params: &mut ParamSet, quirks: &Quirks) -> Result<()> {
+        let Self { statement, query, .. } = self;
+        params.expect_types(&self.expected_types, quirks, query)?;
+        // SAFETY: the parameters live next to the statement, and resizing them drops the bindings.
+        unsafe { params.bind(statement, quirks, query)? };
+        // Some drivers cannot end a transaction while the cursor of the last execution is open.
+        statement
+            .close_cursor()
+            .map_err(|ret| statement.error(format!("'SQLFreeStmt' with SQL_CLOSE failed, query: '{query}'"), ret))?;
+        // SAFETY: the bound parameters are live, and `params` is borrowed exclusively.
+        unsafe { statement.execute() }
+            .map_err(|ret| statement.error(format!("'SQLExecute' failed, query: '{query}'"), ret))
+    }
 }

@@ -11,7 +11,7 @@ use duckdb_neo::{
     vector::{Unknown, Vector},
 };
 
-use super::{CATEGORY, first_row, with_side_effects};
+use super::{CATEGORY, FirstRow, with_side_effects};
 use crate::{
     arguments::{binder_error, type_id},
     connection::{Connection, ConnectionAttribute, Lease, verify_external_access},
@@ -81,13 +81,15 @@ fn open(arguments: &mut VectorCollection) -> Result<Connection> {
         )));
     }
 
-    let mut url: String = first_row(arguments, 0)?.ok_or_else(|| null_argument("connection string"))?;
+    let mut url: String = arguments
+        .first_row(0)?
+        .ok_or_else(|| null_argument("connection string"))?;
     let mut access_token = String::new();
     match text_count {
-        2 => access_token = first_row(arguments, 1)?.unwrap_or_default(),
+        2 => access_token = arguments.first_row(1)?.unwrap_or_default(),
         3 => {
-            let username: String = first_row(arguments, 1)?.ok_or_else(|| null_argument("username"))?;
-            let password: String = first_row(arguments, 2)?.ok_or_else(|| null_argument("password"))?;
+            let username: String = arguments.first_row(1)?.ok_or_else(|| null_argument("username"))?;
+            let password: String = arguments.first_row(2)?.ok_or_else(|| null_argument("password"))?;
             url = with_credentials(url, &username, &password)?;
         }
         _ => {}
@@ -118,7 +120,7 @@ fn with_credentials(mut url: String, username: &str, password: &str) -> Result<S
 }
 
 /// The attributes in the last argument, or `None` when that is not a MAP.
-fn connection_attributes(arguments: &mut VectorCollection) -> Result<Option<Vec<ConnectionAttribute>>> {
+fn connection_attributes(arguments: &VectorCollection) -> Result<Option<Vec<ConnectionAttribute>>> {
     let count = arguments.col_count();
     if count <= 1 {
         return Ok(None);

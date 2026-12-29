@@ -11,7 +11,7 @@ use duckdb_neo::{
 };
 use odbc_defs::SQL_AUTOCOMMIT_OFF;
 
-use super::{CATEGORY, first_row, with_side_effects};
+use super::{CATEGORY, FirstRow, with_side_effects};
 use crate::{
     arguments::positional,
     connection::{Connection, Lease, TransactionEnd, cancel_running},
@@ -72,7 +72,7 @@ fn register_command<C: FunctionRegistrar>(
 ) -> Result<()> {
     let signature = signature(name, description).return_type(String::logical_type(link)?);
     let function = MicroScalar::with_signature(name, signature, move |_, arguments, mut output: Vector<'_, String>| {
-        command(first_row(arguments, 0)?)?;
+        command(arguments.first_row(0)?)?;
         output.writer()?.fill_null()
     });
     with_side_effects(function).register(link)
@@ -86,7 +86,7 @@ fn register_cancel<C: FunctionRegistrar>(link: &C) -> Result<()> {
     )
     .return_type(bool::logical_type(link)?);
     let function = MicroScalar::with_signature(NAME, signature, |_, arguments, mut output: Vector<'_, bool>| {
-        let id = first_row(arguments, 0)?.ok_or_else(|| null_connection(NAME))?;
+        let id = arguments.first_row(0)?.ok_or_else(|| null_connection(NAME))?;
         let mut writer = output.writer()?;
         writer.fill_null()?;
         writer.set(0, &cancel_running(id))
