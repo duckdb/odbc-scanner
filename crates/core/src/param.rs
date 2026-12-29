@@ -23,7 +23,7 @@ use crate::{
         vendor::{SQL_SF_TIMESTAMP_NTZ, SQL_SS_TIME2, SQL_SS_TIME2_STRUCT},
         wide::{WideText, narrow},
     },
-    printf::general,
+    printf::{fixed, general},
     quirks::Quirks,
     temporal::{Date, Time, Timestamp},
 };
@@ -148,8 +148,8 @@ impl IntoParam for DateValue {
         let date = Date::from_days(self.0);
         ParamValue::Date(SQL_DATE_STRUCT {
             year: date.year as SQLSMALLINT,
-            month: date.month.into(),
-            day: date.day.into(),
+            month: date.month as SQLUSMALLINT,
+            day: date.day as SQLUSMALLINT,
         })
     }
 }
@@ -157,7 +157,11 @@ impl IntoParam for DateValue {
 impl IntoParam for TimeValue {
     fn into_param(self, quirks: &Quirks) -> ParamValue {
         let time = Time::from_micros(self.0);
-        let (hour, minute, second) = (time.hour.into(), time.minute.into(), time.second.into());
+        let (hour, minute, second) = (
+            time.hour as SQLUSMALLINT,
+            time.minute as SQLUSMALLINT,
+            time.second as SQLUSMALLINT,
+        );
         if quirks.time_params_as_ss_time2 {
             ParamValue::TimeWithFraction(SQL_SS_TIME2_STRUCT {
                 hour,
@@ -194,11 +198,11 @@ fn timestamp_param(micros: i64, nanos: i64, quirks: &Quirks) -> ParamValue {
     let fraction = i64::from(time.micros) * 1000 + nanos;
     ParamValue::Timestamp(SQL_TIMESTAMP_STRUCT {
         year: date.year as SQLSMALLINT,
-        month: date.month.into(),
-        day: date.day.into(),
-        hour: time.hour.into(),
-        minute: time.minute.into(),
-        second: time.second.into(),
+        month: date.month as SQLUSMALLINT,
+        day: date.day as SQLUSMALLINT,
+        hour: time.hour as SQLUSMALLINT,
+        minute: time.minute as SQLUSMALLINT,
+        second: time.second as SQLUSMALLINT,
         fraction: limit_digits(fraction, quirks.timestamp_max_fraction_precision) as SQLUINTEGER,
     })
 }
@@ -408,8 +412,8 @@ impl ParamValue {
             Self::U32(value) => value,
             Self::I64(value) => value,
             Self::U64(value) => value,
-            Self::F32(value) => &format!("{value:.6}"),
-            Self::F64(value) => &format!("{value:.6}"),
+            Self::F32(value) => &fixed((*value).into()),
+            Self::F64(value) => &fixed(*value),
             _ => return format!("failed, type: {sql_type},"),
         };
         format!("failed, type: {sql_type}, value: {value},")

@@ -4,7 +4,7 @@ use duckdb_neo::{
 };
 use odbc_defs::*;
 
-use super::{ColumnFetcher, Source, TRUNCATED, Values, invalid_length};
+use super::{ColumnFetcher, Source, TRUNCATED, Values, invalid_length, try_resize};
 use crate::odbc::{DataPart, wide::narrow};
 
 const UNIT: usize = size_of::<SQLWCHAR>();
@@ -34,23 +34,22 @@ impl TextFetcher {
             query,
             quirks,
         } = source;
+        self.buffer.clear();
         self.buffer.resize(FIRST_PART_UNITS, 0);
-        let part = statement
-            .data(self.index, SQL_C_WCHAR, &mut self.buffer)
-            .map_err(|ret| {
-                let what = format!(
-                    "'SQLGetData' for VARCHAR failed, column index: {}, query: '{query}'",
-                    self.index
-                );
-                statement.error(what, ret)
-            })?;
+        // SAFETY: the type has no fixed size.
+        let part = unsafe { statement.data(self.index, SQL_C_WCHAR, &mut self.buffer) }.map_err(|ret| {
+            let what = format!(
+                "'SQLGetData' for VARCHAR failed, column index: {}, query: '{query}'",
+                self.index
+            );
+            statement.error(what, ret)
+        })?;
 
         if !is_truncated(source, part) {
             if part.length == SQL_NULL_DATA {
                 return Ok(None);
             }
-            let length = self.units(part.length, query)?;
-            return Ok(Some(length.min(self.buffer.len())));
+            return self.complete(0, part.length, query).map(Some);
         }
         if quirks.var_len_data_single_part {
             self.read_again(source, part.length).map(Some)
@@ -71,14 +70,13 @@ impl TextFetcher {
             .checked_sub(head)
             .ok_or_else(|| invalid_length("VARCHAR", byte_len, self.index, query))?;
 
-        self.buffer.resize(length + 1, 0);
-        let part = statement
-            .data(self.index, SQL_C_WCHAR, &mut self.buffer[head..])
-            .map_err(|ret| {
-                let index = self.index;
-                let what = format!("'SQLGetData' tail for VARCHAR failed, column index: {index}, query: '{query}'");
-                statement.error(what, ret)
-            })?;
+        try_resize(&mut self.buffer, length + 1)?;
+        // SAFETY: the type has no fixed size.
+        let part = unsafe { statement.data(self.index, SQL_C_WCHAR, &mut self.buffer[head..]) }.map_err(|ret| {
+            let index = self.index;
+            let what = format!("'SQLGetData' tail for VARCHAR failed, column index: {index}, query: '{query}'");
+            statement.error(what, ret)
+        })?;
         let actual = part.length / UNIT as SQLLEN;
         if actual != expected as SQLLEN {
             return Err(Error::invalid_input(format!(
@@ -96,10 +94,11 @@ impl TextFetcher {
         let Source { statement, query, .. } = source;
         for number in 1.. {
             let written = self.buffer.len() - 1;
-            self.buffer.resize(self.buffer.len() * 2, 0);
-            let part = statement
-                .data(self.index, SQL_C_WCHAR, &mut self.buffer[written..])
-                .map_err(|ret| {
+            let doubled = self.buffer.len() * 2;
+            try_resize(&mut self.buffer, doubled)?;
+            // SAFETY: the type has no fixed size.
+            let part =
+                unsafe { statement.data(self.index, SQL_C_WCHAR, &mut self.buffer[written..]) }.map_err(|ret| {
                     let diagnostics = statement.diagnostics();
                     Error::invalid_input(format!(
                         "'SQLGetData' multi for VARCHAR failed, read number: {number} column index: {}, query: \
@@ -108,8 +107,7 @@ impl TextFetcher {
                     ))
                 })?;
             if !is_truncated(source, part) {
-                let length = written + self.units(part.length, query)?;
-                return Ok(length.min(self.buffer.len()));
+                return self.complete(written, part.length, query);
             }
         }
         unreachable!("the buffer cannot grow forever")
@@ -119,16 +117,15 @@ impl TextFetcher {
     fn read_again(&mut self, source: Source<'_>, byte_len: SQLLEN) -> Result<usize> {
         let Source { statement, query, .. } = source;
         let length = self.units(byte_len, query)?;
-        self.buffer.resize(length + 1, 0);
-        let part = statement
-            .data(self.index, SQL_C_WCHAR, &mut self.buffer)
-            .map_err(|ret| {
-                let what = format!(
-                    "'SQLGetData' single part for VARCHAR tail failed, column index: {}, query: '{query}'",
-                    self.index
-                );
-                statement.error(what, ret)
-            })?;
+        try_resize(&mut self.buffer, length + 1)?;
+        // SAFETY: the type has no fixed size.
+        let part = unsafe { statement.data(self.index, SQL_C_WCHAR, &mut self.buffer) }.map_err(|ret| {
+            let what = format!(
+                "'SQLGetData' single part for VARCHAR tail failed, column index: {}, query: '{query}'",
+                self.index
+            );
+            statement.error(what, ret)
+        })?;
         let (expected, actual) = (byte_len & !1, part.length - part.length % UNIT as SQLLEN);
         if actual != expected {
             return Err(Error::invalid_input(format!(
@@ -137,6 +134,16 @@ impl TextFetcher {
                 self.index,
                 SQLRETURN::from(part.with_info)
             )));
+        }
+        Ok(length)
+    }
+
+    /// The length of a value whose last part follows `written` code units and has `byte_len` bytes.
+    fn complete(&self, written: usize, byte_len: SQLLEN, query: &str) -> Result<usize> {
+        let length = written + self.units(byte_len, query)?;
+        // The driver cannot have written more than the buffer holds.
+        if length > self.buffer.len() {
+            return Err(invalid_length("VARCHAR", byte_len, self.index, query));
         }
         Ok(length)
     }
@@ -150,6 +157,10 @@ impl TextFetcher {
 }
 
 impl ColumnFetcher for TextFetcher {
+    fn reset(&mut self) {
+        self.values = Values::new();
+    }
+
     fn fetch(&mut self, source: Source<'_>) -> Result<()> {
         let end = self.read(source)?.map(|length| {
             self.values.buffer.push_str(&narrow(&self.buffer[..length]));

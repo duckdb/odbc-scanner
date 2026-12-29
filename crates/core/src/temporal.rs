@@ -9,15 +9,15 @@ const MICROS_PER_DAY: i64 = 24 * MICROS_PER_HOUR;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Date {
     pub year: i32,
-    pub month: u8,
-    pub day: u8,
+    pub month: i8,
+    pub day: i8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Time {
-    pub hour: u8,
-    pub minute: u8,
-    pub second: u8,
+    pub hour: i8,
+    pub minute: i8,
+    pub second: i8,
     pub micros: u32,
 }
 
@@ -47,8 +47,8 @@ impl Date {
         let year = year_of_era + era * 400 + i64::from(month <= 2);
         Self {
             year: year as i32,
-            month: month as u8,
-            day: day as u8,
+            month: month as i8,
+            day: day as i8,
         }
     }
 
@@ -67,9 +67,9 @@ impl Date {
 impl Time {
     pub fn from_micros(micros: i64) -> Self {
         Self {
-            hour: (micros / MICROS_PER_HOUR) as u8,
-            minute: (micros % MICROS_PER_HOUR / MICROS_PER_MINUTE) as u8,
-            second: (micros % MICROS_PER_MINUTE / MICROS_PER_SECOND) as u8,
+            hour: (micros / MICROS_PER_HOUR) as i8,
+            minute: (micros % MICROS_PER_HOUR / MICROS_PER_MINUTE) as i8,
+            second: (micros % MICROS_PER_MINUTE / MICROS_PER_SECOND) as i8,
             micros: (micros % MICROS_PER_SECOND) as u32,
         }
     }
@@ -99,7 +99,7 @@ impl Timestamp {
 mod tests {
     use super::*;
 
-    const fn date(year: i32, month: u8, day: u8) -> Date {
+    const fn date(year: i32, month: i8, day: i8) -> Date {
         Date { year, month, day }
     }
 

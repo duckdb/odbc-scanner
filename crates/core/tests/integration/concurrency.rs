@@ -4,7 +4,7 @@ use std::thread;
 
 use duckdb_neo::Result;
 
-use crate::common::{Dbms, Scanner, query, require_dbms, skip_extension_file};
+use crate::common::{Dbms, Scanner, query, require_dbms};
 
 const THREADS: usize = 8;
 
@@ -58,10 +58,7 @@ fn connections_opened_and_closed_at_the_same_time() -> Result<()> {
 /// A connection is used by one query at a time, the others do not find it.
 #[test]
 fn handle_shared_by_threads() -> Result<()> {
-    let dbms = require_dbms!(DuckDb | PostgreSql | MySql | MariaDb);
-    if matches!(dbms, Dbms::MySql | Dbms::MariaDb) {
-        skip_extension_file!("statements are freed while another thread uses their connection");
-    }
+    require_dbms!(DuckDb | PostgreSql | MySql | MariaDb);
     let scanner = Scanner::open()?;
     let handle = scanner.handle()?;
     let connections = (0..THREADS)

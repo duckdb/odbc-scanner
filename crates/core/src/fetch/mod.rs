@@ -47,6 +47,9 @@ pub trait ColumnFetcher: Send {
         Ok(())
     }
 
+    /// Forgets the values of a run that ended in the middle of a chunk.
+    fn reset(&mut self);
+
     /// Reads the value of the current row.
     fn fetch(&mut self, source: Source<'_>) -> Result<()>;
 
@@ -148,16 +151,16 @@ fn timestamp_with_offset(value: SQL_SS_TIMESTAMPOFFSET_STRUCT) -> TimestampTzVal
 fn calendar_date(year: SQLSMALLINT, month: SQLUSMALLINT, day: SQLUSMALLINT) -> Date {
     Date {
         year: year.into(),
-        month: month as u8,
-        day: day as u8,
+        month: month as i8,
+        day: day as i8,
     }
 }
 
 fn time_of_day(hour: SQLUSMALLINT, minute: SQLUSMALLINT, second: SQLUSMALLINT, nanos: SQLUINTEGER) -> Time {
     Time {
-        hour: hour as u8,
-        minute: minute as u8,
-        second: second as u8,
+        hour: hour as i8,
+        minute: minute as i8,
+        second: second as i8,
         micros: nanos / 1000,
     }
 }
@@ -183,6 +186,15 @@ impl<B: Default> Values<B> {
             .iter()
             .scan(0, |start, end| Some(end.map(|end| std::mem::replace(start, end)..end)))
     }
+}
+
+/// Gives a buffer a size that depends on what a driver reported, which can be anything.
+fn try_resize<T: Clone + Default>(buffer: &mut Vec<T>, len: usize) -> Result<()> {
+    buffer
+        .try_reserve_exact(len.saturating_sub(buffer.len()))
+        .map_err(|error| Error::invalid_input(format!("Cannot fetch a value of {len} characters or bytes: {error}")))?;
+    buffer.resize(len, T::default());
+    Ok(())
 }
 
 /// The error for a length that a driver cannot mean.

@@ -222,6 +222,7 @@ impl Execution {
         } = self;
         let statement = statement.as_ref().ok_or_else(closed)?;
 
+        fetchers.iter_mut().for_each(|fetcher| fetcher.reset());
         params.forget_bindings();
         // SAFETY: the parameters live next to the statement, and are not resized.
         unsafe { params.bind(statement, quirks, query)? };

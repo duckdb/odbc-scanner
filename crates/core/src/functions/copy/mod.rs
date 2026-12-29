@@ -223,7 +223,8 @@ fn roll_back_on_error<T>(
     bound: &BoundCopy,
     original_autocommit: SQLUINTEGER,
 ) -> Result<T> {
-    let error = match result {
+    // Errors of the source instance lose their class: a fatal one must not end the instance of the caller.
+    let error = match result.map_err(|error| Error::invalid_input(error.message)) {
         Err(error) if bound.options.copy_in_transaction => error,
         result => return result,
     };
@@ -298,8 +299,8 @@ impl Copier {
         let mut create_table = None;
         if options.create_table {
             let query = create_table_statement(options, source.columns())?;
-            statement
-                .execute_direct(&query)
+            // SAFETY: no parameters are bound.
+            unsafe { statement.execute_direct(&query) }
                 .map_err(|ret| statement.error(format!("'SQLExecDirectW' failed, query: '{query}'"), ret))?;
             if options.copy_in_transaction && options.commit_after_create_table {
                 lease.connection().end_transaction(TransactionEnd::Commit)?;

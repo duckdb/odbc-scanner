@@ -1,3 +1,12 @@
+/// Formats a number like `%f` of C.
+pub fn fixed(value: f64) -> String {
+    if value.is_finite() {
+        format!("{value:.6}")
+    } else {
+        general(value, 6)
+    }
+}
+
 /// Formats a number like `%.{precision}g` of C.
 pub fn general(value: f64, precision: usize) -> String {
     if !value.is_finite() {
@@ -58,5 +67,7 @@ mod tests {
             assert_eq!(general(value, precision), expected);
         }
         assert_eq!(general(f64::from(0.1f32), 9), "0.100000001");
+        assert_eq!(fixed(1.5), "1.500000");
+        assert_eq!(fixed(f64::NAN), "nan");
     }
 }

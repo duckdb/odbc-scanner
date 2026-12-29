@@ -6,9 +6,9 @@ use duckdb_neo::{
     Parameters, QueryParameter, Result,
     connection::Connection,
     data_chunk::DataChunk,
-    environment::Environment,
+    environment::{Environment, StorageLocation},
     error::Error,
-    instance::{Instance, InstanceBuilder},
+    instance::{AttachBuilder, Instance, InstanceBuilder},
     query_result::QueryResult,
     schema::Schema,
     statement::PreparedStatement,
@@ -59,6 +59,24 @@ impl Dbms {
         match driver {
             Some((_, dbms)) => Some(*dbms),
             None => panic!("ODBC_CONN_STRING names no known driver, known are: {DRIVERS:?}"),
+        }
+    }
+
+    /// The directory in `test/sql` with the tests for this database.
+    pub fn test_directory(self) -> &'static str {
+        match self {
+            Dbms::ClickHouse => "clickhouse",
+            Dbms::Db2 => "db2",
+            Dbms::DuckDb => "duckdb",
+            Dbms::Firebird => "firebird",
+            Dbms::FlightSql => "flightsql",
+            Dbms::Informix => "informix",
+            Dbms::MariaDb | Dbms::MySql => "mysql",
+            Dbms::Mssql => "mssql",
+            Dbms::Oracle => "oracle",
+            Dbms::PostgreSql => "postgres",
+            Dbms::Snowflake => "snowflake",
+            Dbms::Spark => "spark",
         }
     }
 
@@ -126,11 +144,6 @@ pub fn report_skipped(reason: &str) {
     let _ = writeln!(std::io::stderr(), "skipped {name}: {reason}");
 }
 
-/// Whether the tests run against an extension file instead of the functions of this crate.
-pub fn is_extension_file() -> bool {
-    env::var_os("ODBC_SCANNER_EXTENSION").is_some()
-}
-
 /// Yields the configured database, or reports the test as skipped and returns from it.
 /// `require_dbms!(A | B)` runs only on these databases, `require_dbms!(not A | B)` on all others.
 macro_rules! require_dbms {
@@ -158,17 +171,7 @@ macro_rules! require_dbms {
     };
 }
 
-/// Skips a test whose reason is a defect of the extension file that is used as the reference.
-macro_rules! skip_extension_file {
-    ($reason:literal) => {
-        if $crate::common::is_extension_file() {
-            $crate::common::report_skipped(concat!("with ODBC_SCANNER_EXTENSION: ", $reason));
-            return Ok(());
-        }
-    };
-}
-
-pub(crate) use {require_dbms, skip_extension_file};
+pub(crate) use require_dbms;
 
 /// Escapes text for the inside of a single quoted SQL literal.
 pub fn quoted(text: &str) -> String {
@@ -187,6 +190,7 @@ pub fn open_instance() -> Result<(Instance, Connection)> {
         builder = builder.option("allow_unsigned_extensions", "true");
     }
     let instance = builder.build(Environment::new()?)?;
+    instance.attach(AttachBuilder::new(StorageLocation::InMemory).make_default())?;
     let connection = instance.connect()?;
     match extension {
         Some(path) => {

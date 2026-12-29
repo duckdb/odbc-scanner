@@ -13,5 +13,7 @@ mod handles;
 mod list_env;
 mod long_strings;
 mod params;
+mod reexecution;
 mod scalar_rows;
+mod sql_files;
 mod version;

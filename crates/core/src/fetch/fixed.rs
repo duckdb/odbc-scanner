@@ -50,6 +50,7 @@ impl<C: FetchTarget> Bound<C> {
 }
 
 impl<C: FetchTarget, T> FixedFetcher<C, T> {
+    /// `C` must be the C type of `c_type`.
     pub fn new(place: Place, c_type: SQLSMALLINT, convert: fn(C) -> T) -> Self {
         Self {
             place,
@@ -79,7 +80,8 @@ impl<C: FetchTarget, T> FixedFetcher<C, T> {
 
         let mut value = [C::default()];
         let Place { index, odbc_type } = &self.place;
-        let part = source.statement.data(*index, self.c_type, &mut value).map_err(|ret| {
+        // SAFETY: the fetcher was made for a C type that is stored in a `C`.
+        let part = unsafe { source.statement.data(*index, self.c_type, &mut value) }.map_err(|ret| {
             let what = if self.c_type == SQL_C_GUID {
                 format!(
                     "'SQLGetData' for UUID failed, column index: {index}, query: '{}'",
@@ -121,6 +123,10 @@ where
             );
             source.statement.error(what, ret)
         })
+    }
+
+    fn reset(&mut self) {
+        self.rows.clear();
     }
 
     fn fetch(&mut self, source: Source<'_>) -> Result<()> {

@@ -2,9 +2,7 @@
 
 use duckdb_neo::{Parameters, Result};
 
-use crate::common::{
-    Dbms, Rows, Scanner, execute, expect_error, open_instance, query, quoted, require_dbms, skip_extension_file,
-};
+use crate::common::{Dbms, Rows, Scanner, execute, expect_error, open_instance, query, quoted, require_dbms};
 
 /// 10000 rows, that are five chunks.
 fn numbers(dbms: Dbms) -> &'static str {
@@ -147,7 +145,6 @@ fn assert_not_found(result: Result<Rows>) {
 #[test]
 fn statement_executed_and_dropped_after_odbc_close() -> Result<()> {
     require_dbms!();
-    skip_extension_file!("statements are freed after their closed connection");
     let scanner = Scanner::open()?;
     let executed = scanner.prepare_odbc_query("SELECT 'foo' AS a", "")?;
     let unused = scanner.prepare_odbc_query("SELECT 'bar' AS a", "")?;
@@ -167,7 +164,6 @@ fn statement_executed_and_dropped_after_odbc_close() -> Result<()> {
 #[test]
 fn statement_of_a_closed_connection_with_new_connections() -> Result<()> {
     require_dbms!();
-    skip_extension_file!("handles are addresses, that are used again for new connections");
     let scanner = Scanner::open()?;
     let handle = scanner.handle()?;
     let statement = scanner
@@ -190,7 +186,6 @@ fn statement_of_a_closed_connection_with_new_connections() -> Result<()> {
 #[test]
 fn statement_with_close_connection() -> Result<()> {
     require_dbms!();
-    skip_extension_file!("statements are freed after their closed connection");
     let scanner = Scanner::open()?;
     let statement = scanner.prepare_odbc_query("SELECT 'foo' AS a", ", close_connection=TRUE")?;
     assert_eq!(execute(&statement, &[])?.text(0, 0).as_deref(), Some("foo"));
@@ -203,7 +198,6 @@ fn statement_with_close_connection() -> Result<()> {
 #[test]
 fn connection_string_instead_of_a_handle() -> Result<()> {
     require_dbms!();
-    skip_extension_file!("statements are freed after their closed connection");
     let (_instance, connection) = open_instance()?;
     let conn_string = quoted(&std::env::var("ODBC_CONN_STRING").expect("checked above"));
     let sql = format!("FROM odbc_query('{conn_string}', 'SELECT ''foo'' AS a')");
@@ -220,7 +214,6 @@ fn connection_string_instead_of_a_handle() -> Result<()> {
 #[test]
 fn connection_string_in_odbc_copy() -> Result<()> {
     let dbms = require_dbms!(DuckDb | PostgreSql);
-    skip_extension_file!("statements are freed after their closed connection");
     let (_instance, connection) = open_instance()?;
     let conn_string = quoted(&std::env::var("ODBC_CONN_STRING").expect("checked above"));
     let copy = format!(

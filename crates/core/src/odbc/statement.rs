@@ -181,7 +181,9 @@ impl Statement {
         check(unsafe { self.0.manager.SQLPrepareW(self.0.raw(), text.as_mut_ptr(), length) })
     }
 
-    pub fn execute_direct(&self, text: &str) -> CallResult<()> {
+    /// # Safety
+    /// As for [`Self::execute`].
+    pub unsafe fn execute_direct(&self, text: &str) -> CallResult<()> {
         let mut text = WideText::new(text);
         let length = text.len() as SQLINTEGER;
         // SAFETY: see above.
@@ -293,11 +295,15 @@ impl Statement {
         };
         check(ret)?;
         let length = usize::try_from(byte_len).unwrap_or(0) / size_of::<SQLWCHAR>();
-        Ok(narrow(&text[..length.min(ATTRIBUTE_CAPACITY)]))
+        Ok(narrow(&text[..length.min(ATTRIBUTE_CAPACITY - 1)]))
     }
 
     /// Reads the next part of a column of the current row into `buffer`. Values that fit come in one part.
-    pub fn data<T: FetchTarget>(
+    ///
+    /// # Safety
+    /// A value of `c_type` must not be larger than a `T`: drivers ignore the size of the buffer for types of a fixed
+    /// size.
+    pub unsafe fn data<T: FetchTarget>(
         &self,
         column: SQLUSMALLINT,
         c_type: SQLSMALLINT,

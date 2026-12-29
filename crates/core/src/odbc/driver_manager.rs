@@ -2,6 +2,9 @@
 //!
 //! The extension does not link it, so that it also loads where no driver manager is installed. The library is opened on
 //! first use and never closed.
+//!
+//! Drivers written in C++ can let exceptions escape, against the rules of ODBC. The functions are declared as unwinding to
+//! give that a defined end: Rust cannot catch such an exception, so the process aborts.
 
 use std::{ffi::c_void, sync::LazyLock};
 
@@ -33,7 +36,7 @@ macro_rules! driver_manager {
         /// The functions of the driver manager the extension calls.
         #[allow(non_snake_case)]
         pub struct DriverManager {
-            $($name: unsafe extern "system" fn($($type),*) -> SQLRETURN,)+
+            $($name: unsafe extern "system-unwind" fn($($type),*) -> SQLRETURN,)+
         }
 
         #[allow(non_snake_case, clippy::missing_safety_doc, clippy::too_many_arguments)]
@@ -44,7 +47,7 @@ macro_rules! driver_manager {
                         let symbol = library.symbol(concat!(stringify!($name), "\0"))?;
                         // SAFETY: the ODBC specification fixes the signature of the function of this name.
                         unsafe {
-                            std::mem::transmute::<*mut c_void, unsafe extern "system" fn($($type),*) -> SQLRETURN>(symbol)
+                            std::mem::transmute::<*mut c_void, unsafe extern "system-unwind" fn($($type),*) -> SQLRETURN>(symbol)
                         }
                     },)+
                 })

@@ -5,7 +5,7 @@ use std::{
 
 use duckdb_neo::{Parameters, Result, error::DuckDBError};
 
-use crate::common::{Scanner, expect_error, project_root, quoted, require_dbms, skip_extension_file};
+use crate::common::{Scanner, expect_error, project_root, quoted, require_dbms};
 
 const DROP_TABLE: &str = "DROP TABLE NL_TRAIN_STATIONS";
 
@@ -59,7 +59,6 @@ fn file_into_oracle_with_table_creation() -> Result<()> {
 #[test]
 fn batch_size_of_zero() -> Result<()> {
     require_dbms!();
-    skip_extension_file!("a batch size of 0 is a division by zero");
     let scanner = Scanner::open()?;
     let error = expect_error(
         scanner

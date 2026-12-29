@@ -1,8 +1,12 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, BTreeSet},
     ops::Deref,
     ptr::null_mut,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{
+        Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, Weak,
+        atomic::{AtomicI64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use duckdb_neo::{Error, Result, connection::Context, logical_type::LogicalTypeID, value::Value};
@@ -45,8 +49,7 @@ impl Deref for ConnectionStatement {
 impl Drop for ConnectionStatement {
     fn drop(&mut self) {
         self.statement.abandon();
-        // Ending a lease frees abandoned statements. If the connection is in use, its user does that.
-        drop(Lease::take(self.connection_id));
+        Lease::clean_up(self.connection_id);
     }
 }
 
@@ -306,12 +309,33 @@ pub enum TransactionEnd {
     Rollback,
 }
 
-/// The open connections nobody uses at the moment, by id. They stay open when the process ends: some drivers crash
-/// when they are called that late.
-static IDLE: Mutex<Option<HashMap<i64, Box<Connection>>>> = Mutex::new(None);
+/// The open connections nobody uses at the moment.
+#[derive(Default)]
+struct Registry {
+    idle: BTreeMap<i64, Connection>,
+    /// The connections that are only taken to free a statement. Whoever wants one waits.
+    cleaning: BTreeSet<i64>,
+}
+
+/// It is never dropped, so connections stay open when the process ends: some drivers crash when they are called that late.
+static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
+    idle: BTreeMap::new(),
+    cleaning: BTreeSet::new(),
+});
+static CLEANED: Condvar = Condvar::new();
+
+/// Ids are never used again, so that an old one cannot reach another connection. They start at the time to make it
+/// unlikely that a number made up by a user is one.
+fn next_id() -> i64 {
+    static NEXT: LazyLock<AtomicI64> = LazyLock::new(|| {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        AtomicI64::new(now.as_micros() as i64)
+    });
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 /// The running statement of each connection, by connection id.
-static RUNNING: Mutex<Option<HashMap<i64, Weak<StatementHandle>>>> = Mutex::new(None);
+static RUNNING: Mutex<BTreeMap<i64, Weak<StatementHandle>>> = Mutex::new(BTreeMap::new());
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -320,25 +344,42 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Exclusive use of an open connection. Dropping the lease makes the connection available again.
 pub struct Lease {
     id: i64,
-    connection: Option<Box<Connection>>,
+    connection: Option<Connection>,
 }
 
 impl Lease {
     pub fn new(connection: Connection) -> Self {
-        let connection = Box::new(connection);
         Self {
-            id: &raw const *connection as i64,
+            id: next_id(),
             connection: Some(connection),
         }
     }
 
     /// Takes the connection `id`, unless it is closed or in use.
     pub fn take(id: i64) -> Option<Self> {
-        let connection = lock(&IDLE).get_or_insert_default().remove(&id)?;
+        let mut registry = lock(&REGISTRY);
+        while registry.cleaning.contains(&id) {
+            registry = CLEANED.wait(registry).unwrap_or_else(PoisonError::into_inner);
+        }
+        let connection = registry.idle.remove(&id)?;
         Some(Self {
             id,
             connection: Some(connection),
         })
+    }
+
+    /// Frees the abandoned statements of the connection `id`. If it is in use, its user does that.
+    fn clean_up(id: i64) {
+        let mut registry = lock(&REGISTRY);
+        let Some(connection) = registry.idle.remove(&id) else {
+            return;
+        };
+        registry.cleaning.insert(id);
+        drop(registry);
+        drop(Self {
+            id,
+            connection: Some(connection),
+        });
     }
 
     pub fn id(&self) -> i64 {
@@ -373,11 +414,14 @@ impl Drop for Lease {
             return;
         };
         loop {
-            // The registry is not locked during the driver calls, so more statements can be dropped meanwhile.
+            // The registry is not locked during the driver calls, so more statements can be abandoned meanwhile.
             connection.free_abandoned();
-            let mut idle = lock(&IDLE);
+            let mut registry = lock(&REGISTRY);
             if !connection.has_abandoned() {
-                idle.get_or_insert_default().insert(self.id, connection);
+                registry.idle.insert(self.id, connection);
+                if registry.cleaning.remove(&self.id) {
+                    CLEANED.notify_all();
+                }
                 return;
             }
         }
@@ -391,26 +435,21 @@ pub struct Cancellable {
 
 impl Cancellable {
     pub fn new(connection_id: i64, statement: &Statement) -> Self {
-        lock(&RUNNING)
-            .get_or_insert_default()
-            .insert(connection_id, Arc::downgrade(statement.handle()));
+        lock(&RUNNING).insert(connection_id, Arc::downgrade(statement.handle()));
         Self { connection_id }
     }
 }
 
 impl Drop for Cancellable {
     fn drop(&mut self) {
-        lock(&RUNNING).get_or_insert_default().remove(&self.connection_id);
+        lock(&RUNNING).remove(&self.connection_id);
     }
 }
 
 /// Cancels what runs on a connection. Returns `false` when nothing does or the driver refuses.
 pub fn cancel_running(connection_id: i64) -> bool {
     // The registry must not stay locked during the driver call.
-    let statement = lock(&RUNNING)
-        .get_or_insert_default()
-        .get(&connection_id)
-        .and_then(Weak::upgrade);
+    let statement = lock(&RUNNING).get(&connection_id).and_then(Weak::upgrade);
     statement.is_some_and(|statement| statement.cancel())
 }
 

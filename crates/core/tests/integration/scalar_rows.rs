@@ -2,7 +2,7 @@
 
 use duckdb_neo::Result;
 
-use crate::common::{Rows, Scanner, expect_error, quoted, require_dbms, skip_extension_file};
+use crate::common::{Rows, Scanner, expect_error, quoted, require_dbms};
 
 /// Calls the function on all handles at once.
 fn call(scanner: &Scanner, function: &str, handles: &[i64]) -> Result<Rows> {
@@ -30,7 +30,6 @@ fn no_rows() -> Result<()> {
 #[test]
 fn connect_opens_one_connection_per_batch() -> Result<()> {
     require_dbms!();
-    skip_extension_file!("the results after the first row are uninitialized");
     let scanner = Scanner::open()?;
     let conn_string = std::env::var("ODBC_CONN_STRING").expect("checked by require_dbms");
     // The second connection string is not even looked at.
@@ -50,7 +49,6 @@ fn connect_opens_one_connection_per_batch() -> Result<()> {
 #[test]
 fn close_acts_on_the_first_row() -> Result<()> {
     require_dbms!();
-    skip_extension_file!("the results after the first row are uninitialized");
     let scanner = Scanner::open()?;
     let (first, second) = (connect(&scanner)?, connect(&scanner)?);
 
@@ -68,7 +66,6 @@ fn close_acts_on_the_first_row() -> Result<()> {
 #[test]
 fn nulls_after_the_first_row_are_ignored() -> Result<()> {
     require_dbms!();
-    skip_extension_file!("the results after the first row are uninitialized");
     let scanner = Scanner::open()?;
     let rows = scanner.query("SELECT odbc_cancel_query(unnest([42, NULL]::BIGINT[]))")?;
     assert_eq!((rows.bool(0, 0), rows.bool(0, 1)), (Some(false), None));

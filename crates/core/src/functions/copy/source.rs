@@ -26,6 +26,7 @@ pub struct SourceReader {
     /// `None` between two executions of the query. Declared before the connection it reads from, so that it is
     /// dropped first.
     result: Option<OpenResult>,
+    chunk: Option<DataChunk<'static>>,
     connection: Box<Connection>,
     query: String,
     limit: u64,
@@ -34,7 +35,6 @@ pub struct SourceReader {
     offset: u64,
     /// How many chunks the current result returned.
     chunks: u64,
-    chunk: Option<DataChunk<'static>>,
     chunk_rows: usize,
     exhausted: bool,
     columns: Vec<SourceColumn>,

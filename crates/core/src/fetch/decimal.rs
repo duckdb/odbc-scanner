@@ -103,8 +103,8 @@ impl DecimalFetcher {
         let Source { statement, query, .. } = source;
         let Place { index, odbc_type } = &self.place;
         let mut value = [SQL_NUMERIC_STRUCT::default()];
-        let part = statement
-            .data(*index, Self::struct_c_type(source), &mut value)
+        // SAFETY: both types are fetched into a SQL_NUMERIC_STRUCT.
+        let part = unsafe { statement.data(*index, Self::struct_c_type(source), &mut value) }
             .map_err(|ret| statement.error(format!("'SQLGetData' failed, {}", self.context(source)), ret))?;
         if part.length == SQL_NULL_DATA {
             return Ok(None);
@@ -134,7 +134,8 @@ impl DecimalFetcher {
         let mut text = Vec::new();
         let mut buffer = [0u8; TEXT_CAPACITY];
         loop {
-            let part = match statement.data(*index, SQL_C_CHAR, &mut buffer) {
+            // SAFETY: the type has no fixed size.
+            let part = match unsafe { statement.data(*index, SQL_C_CHAR, &mut buffer) } {
                 Ok(part) => part,
                 Err(SQL_NO_DATA) if !text.is_empty() => break,
                 Err(ret) => {
@@ -227,6 +228,10 @@ impl ColumnFetcher for DecimalFetcher {
             let what = format!("'SQLBindCol' failed, {}", self.context(source));
             source.statement.error(what, ret)
         })
+    }
+
+    fn reset(&mut self) {
+        self.rows.clear();
     }
 
     fn fetch(&mut self, source: Source<'_>) -> Result<()> {

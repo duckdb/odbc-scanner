@@ -5,7 +5,7 @@ use duckdb_neo::{
 };
 use odbc_defs::*;
 
-use super::{ColumnFetcher, Source, Values, invalid_length, text::is_truncated};
+use super::{ColumnFetcher, Source, Values, invalid_length, text::is_truncated, try_resize};
 
 const FIRST_PART_BYTES: usize = 8192;
 
@@ -32,9 +32,9 @@ impl BlobFetcher {
         } = source;
         let start = self.values.buffer.len();
         self.values.buffer.resize(start + FIRST_PART_BYTES, 0);
-        let part = statement
-            .data(self.index, SQL_C_BINARY, &mut self.values.buffer[start..])
-            .map_err(|ret| {
+        // SAFETY: the type has no fixed size.
+        let part =
+            unsafe { statement.data(self.index, SQL_C_BINARY, &mut self.values.buffer[start..]) }.map_err(|ret| {
                 let index = self.index;
                 let what = format!("'SQLGetData' for VARBINARY failed, column index: {index}, query: '{query}'");
                 statement.error(what, ret)
@@ -46,7 +46,7 @@ impl BlobFetcher {
                 return Ok(false);
             }
             let length = self.length(part.length, query)?;
-            self.values.buffer.resize(start + length, 0);
+            try_resize(&mut self.values.buffer, start.saturating_add(length))?;
         } else if quirks.var_len_data_single_part {
             self.read_again(source, start, part.length)?;
         } else if part.length != SQL_NO_TOTAL {
@@ -66,9 +66,9 @@ impl BlobFetcher {
             .checked_sub(head)
             .ok_or_else(|| invalid_length("VARBINARY", byte_len, self.index, query))?;
 
-        self.values.buffer.resize(start + length, 0);
-        let part = statement
-            .data(self.index, SQL_C_BINARY, &mut self.values.buffer[start + head..])
+        try_resize(&mut self.values.buffer, start.saturating_add(length))?;
+        // SAFETY: the type has no fixed size.
+        let part = unsafe { statement.data(self.index, SQL_C_BINARY, &mut self.values.buffer[start + head..]) }
             .map_err(|ret| {
                 let index = self.index;
                 let what = format!("'SQLGetData' tail for VARBINARY failed, column index: {index}, query: '{query}'");
@@ -92,9 +92,9 @@ impl BlobFetcher {
         let Source { statement, query, .. } = source;
         for number in 1.. {
             let written = self.values.buffer.len() - start;
-            self.values.buffer.resize(start + written * 2, 0);
-            let part = statement
-                .data(self.index, SQL_C_BINARY, &mut self.values.buffer[start + written..])
+            try_resize(&mut self.values.buffer, start + written * 2)?;
+            // SAFETY: the type has no fixed size.
+            let part = unsafe { statement.data(self.index, SQL_C_BINARY, &mut self.values.buffer[start + written..]) }
                 .map_err(|ret| {
                     let diagnostics = statement.diagnostics();
                     Error::invalid_input(format!(
@@ -105,7 +105,7 @@ impl BlobFetcher {
                 })?;
             if !is_truncated(source, part) {
                 let length = self.length(part.length, query)?;
-                self.values.buffer.resize(start + written + length, 0);
+                try_resize(&mut self.values.buffer, (start + written).saturating_add(length))?;
                 return Ok(());
             }
         }
@@ -116,10 +116,10 @@ impl BlobFetcher {
     fn read_again(&mut self, source: Source<'_>, start: usize, byte_len: SQLLEN) -> Result<()> {
         let Source { statement, query, .. } = source;
         let length = self.length(byte_len, query)?;
-        self.values.buffer.resize(start + length, 0);
-        let part = statement
-            .data(self.index, SQL_C_BINARY, &mut self.values.buffer[start..])
-            .map_err(|ret| {
+        try_resize(&mut self.values.buffer, start.saturating_add(length))?;
+        // SAFETY: the type has no fixed size.
+        let part =
+            unsafe { statement.data(self.index, SQL_C_BINARY, &mut self.values.buffer[start..]) }.map_err(|ret| {
                 let what = format!(
                     "'SQLGetData' single part for VARBINARY tail failed, column index: {}, query: '{query}'",
                     self.index
@@ -144,6 +144,10 @@ impl BlobFetcher {
 }
 
 impl ColumnFetcher for BlobFetcher {
+    fn reset(&mut self) {
+        self.values = Values::new();
+    }
+
     fn fetch(&mut self, source: Source<'_>) -> Result<()> {
         let end = self.read(source)?.then_some(self.values.buffer.len());
         self.values.ends.push(end);
