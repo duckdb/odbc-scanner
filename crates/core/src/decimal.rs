@@ -131,6 +131,7 @@ impl Number {
         if significant.len() + appended > usize::from(precision) {
             return Err(Misfit::Precision);
         }
+
         let digits = significant.bytes().map(|digit| digit - b'0');
         let digits = digits.chain(std::iter::repeat_n(0, appended));
         // At most 38 digits, which fit an i128. Most numbers fit an i64, which is faster.
@@ -164,6 +165,7 @@ fn parse_exponent(text: &str) -> Option<i64> {
     if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
         return None;
     }
+
     let digits = digits.trim_start_matches('0');
     let exponent = if digits.is_empty() { 0 } else { digits.parse().ok()? };
     (exponent <= MAX_EXPONENT).then_some(if negative { -exponent } else { exponent })

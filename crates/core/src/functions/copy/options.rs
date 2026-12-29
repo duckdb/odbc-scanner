@@ -71,22 +71,8 @@ impl CopyOptions {
 
         let table = text("dest_table")?.unwrap_or_default();
         let batch_query = text("dest_query")?.unwrap_or_default();
-        if table.is_empty() && batch_query.is_empty() {
-            return Err(Error::invalid_input(
-                "'odbc_copy' error: either 'dest_table' or `dest_query` option must be specicifed",
-            ));
-        }
-        if !table.is_empty() && !batch_query.is_empty() {
-            return Err(Error::invalid_input(
-                "'odbc_copy' error: 'dest_table' and `dest_query` options cannot be both specified in the same call",
-            ));
-        }
         let create_table = flag("create_table", false)?;
-        if create_table && table.is_empty() {
-            return Err(Error::invalid_input(
-                "'odbc_copy' error: when 'create_table=TRUE' the 'dest_table' option must be specified",
-            ));
-        }
+        check_destination(&table, &batch_query, create_table)?;
 
         let options = Self {
             source,
@@ -121,12 +107,23 @@ impl CopyOptions {
     }
 }
 
+fn check_destination(table: &str, query: &str, create_table: bool) -> Result<()> {
+    let problem = match (table.is_empty(), query.is_empty()) {
+        (true, true) => "either 'dest_table' or `dest_query` option must be specicifed",
+        (false, false) => "'dest_table' and `dest_query` options cannot be both specified in the same call",
+        (true, false) if create_table => "when 'create_table=TRUE' the 'dest_table' option must be specified",
+        _ => return Ok(()),
+    };
+    Err(Error::invalid_input(format!("'odbc_copy' error: {problem}")))
+}
+
 fn parse_batch_size(context: &Context, arguments: &BindArguments<'_>) -> Result<u32> {
     let vector_size = DataChunk::create(context, [bool::logical_type(context)?], true)?.capacity()?;
     let batch_size = named(arguments, "batch_size")?.unwrap_or(DEFAULT_BATCH_SIZE);
     if batch_size != 0 && vector_size.is_multiple_of(batch_size as usize) {
         return Ok(batch_size);
     }
+
     let supported = if vector_size == DEFAULT_VECTOR_SIZE {
         "supported values: 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048".to_owned()
     } else {
@@ -156,6 +153,7 @@ fn parse_column_types(arguments: &BindArguments<'_>, dbms: Dbms) -> Result<HashM
         if name.is_empty() {
             return Err(error("keys must be not blank"));
         }
+
         let id = LogicalTypeID::from_type_name(name)?;
         let column_type = column_type.as_deref().ok_or_else(|| error("values must be not NULL"))?;
         let column_type = trim(column_type);
@@ -170,8 +168,7 @@ fn parse_column_types(arguments: &BindArguments<'_>, dbms: Dbms) -> Result<HashM
 
 impl SourceOptions {
     fn parse(arguments: &BindArguments<'_>) -> Result<Self> {
-        let text = |name: &str| -> Result<Option<String>> { named(arguments, name) };
-        let database = match text("source_conn_string")? {
+        let database = match named::<String>(arguments, "source_conn_string")? {
             Some(database) => {
                 let database = trim(&database);
                 if database.is_empty() {
@@ -184,28 +181,7 @@ impl SourceOptions {
             None => ":memory:".to_owned(),
         };
 
-        let file = text("source_file")?;
-        let query = text("source_query")?;
-        let queries = named::<List<String>>(arguments, "source_queries")?;
-        let mut queries = match (file, query, queries) {
-            (Some(file), None, None) => vec![file_query(&file)?],
-            (None, Some(query), None) => {
-                let query = trim(&query);
-                if query.is_empty() {
-                    return Err(Error::invalid_input(
-                        "'odbc_copy' error: specified source query must be not empty",
-                    ));
-                }
-                vec![query.to_owned()]
-            }
-            (None, None, queries) => trim_queries(queries.unwrap_or_default())?,
-            _ => {
-                return Err(Error::invalid_input(
-                    "'odbc_copy' error: only a single one from the following options can be specified: \
-                     'source_file', 'source_query', 'source_queries'",
-                ));
-            }
-        };
+        let mut queries = parse_queries(arguments)?;
         let query = queries
             .pop()
             .ok_or_else(|| Error::invalid_input("'odbc_copy' error: source queries list must be not empty"))?;
@@ -216,6 +192,27 @@ impl SourceOptions {
             query,
             limit: parse_source_limit(named(arguments, "source_limit")?)?,
         })
+    }
+}
+
+/// The statements to run on the source. The last one returns the rows.
+fn parse_queries(arguments: &BindArguments<'_>) -> Result<Vec<String>> {
+    let file = named::<String>(arguments, "source_file")?;
+    let query = named::<String>(arguments, "source_query")?;
+    let queries = named::<List<String>>(arguments, "source_queries")?;
+    match (file, query, queries) {
+        (Some(file), None, None) => Ok(vec![file_query(&file)?]),
+        (None, Some(query), None) => match trim(&query) {
+            "" => Err(Error::invalid_input(
+                "'odbc_copy' error: specified source query must be not empty",
+            )),
+            query => Ok(vec![query.to_owned()]),
+        },
+        (None, None, queries) => trim_queries(queries.unwrap_or_default()),
+        _ => Err(Error::invalid_input(
+            "'odbc_copy' error: only a single one from the following options can be specified: 'source_file', \
+             'source_query', 'source_queries'",
+        )),
     }
 }
 

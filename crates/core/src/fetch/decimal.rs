@@ -12,6 +12,8 @@ use crate::{
 };
 
 const TEXT_CAPACITY: usize = 512;
+/// The driver ends each part with a NUL.
+const MAX_TEXT_PART: usize = TEXT_CAPACITY - 1;
 /// The characters of a value that error messages show.
 const SHOWN_TEXT_LENGTH: usize = 128;
 
@@ -24,6 +26,15 @@ pub struct DecimalFetcher {
     text_part: Box<[u8; TEXT_CAPACITY]>,
     /// Unscaled values.
     rows: Vec<Option<i128>>,
+}
+
+/// What a call returned of a value that is read as text.
+enum TextPart {
+    Null,
+    /// The buffer is full, and the driver has more.
+    More,
+    /// The rest of the value has this many characters.
+    Last(usize),
 }
 
 impl DecimalFetcher {
@@ -126,58 +137,63 @@ impl DecimalFetcher {
 
     /// Reads the value as text, in parts when it is long.
     fn read_text(&mut self, source: Source<'_>) -> Result<Option<String>> {
-        const MAX_PART: usize = TEXT_CAPACITY - 1;
+        let mut text = Vec::new();
+        loop {
+            match self.next_text_part(source, text.is_empty())? {
+                TextPart::Null => return Ok(None),
+                TextPart::More => text.extend_from_slice(&self.text_part[..MAX_TEXT_PART]),
+                TextPart::Last(length) => {
+                    text.extend_from_slice(&self.text_part[..length]);
+                    break;
+                }
+            }
+        }
+        Ok(Some(String::from_utf8(text).unwrap_or_else(|error| {
+            String::from_utf8_lossy(error.as_bytes()).into_owned()
+        })))
+    }
+
+    fn next_text_part(&mut self, source: Source<'_>, is_first: bool) -> Result<TextPart> {
         let Source {
             statement,
             query,
             quirks,
         } = source;
         let Place { index, odbc_type } = &self.place;
-        let mut text = Vec::new();
-        let buffer = &mut self.text_part;
-        loop {
-            // SAFETY: the type has no fixed size.
-            let part = match unsafe { statement.data(*index, SQL_C_CHAR, &mut buffer[..]) } {
-                Ok(part) => part,
-                Err(SQL_NO_DATA) if !text.is_empty() => break,
-                Err(ret) => {
-                    let diagnostics = statement.diagnostics();
-                    return Err(Error::invalid_input(format!(
-                        "'SQLGetData' for DECIMAL VARCHAR failed, column index: {index}, query: '{query}', column \
-                         type: {odbc_type},  return: {ret}, diagnostics: '{diagnostics}'"
-                    )));
-                }
-            };
-            if part.length == SQL_NULL_DATA {
-                return Ok(None);
-            }
-
-            let has_more = part.with_info && (part.length == SQL_NO_TOTAL || part.length > MAX_PART as SQLLEN);
-            if !has_more {
-                let length = usize::try_from(part.length)
-                    .ok()
-                    .filter(|length| *length <= MAX_PART)
-                    .ok_or_else(|| {
-                        Error::invalid_input(format!(
-                            "'SQLGetData' for DECIMAL VARCHAR returned invalid length: {}, column index: {index}, \
-                             query: '{query}', column type: {odbc_type}",
-                            part.length
-                        ))
-                    })?;
-                text.extend_from_slice(&buffer[..length]);
-                break;
-            }
-            if quirks.var_len_data_single_part {
+        // SAFETY: the type has no fixed size.
+        let part = match unsafe { statement.data(*index, SQL_C_CHAR, &mut self.text_part[..]) } {
+            Ok(part) => part,
+            Err(SQL_NO_DATA) if !is_first => return Ok(TextPart::Last(0)),
+            Err(ret) => {
+                let diagnostics = statement.diagnostics();
                 return Err(Error::invalid_input(format!(
-                    "DECIMAL value fetched as text is longer than {MAX_PART} characters and the driver does not \
-                     support reading it in parts, column index: {index}, query: '{query}', column type: {odbc_type}"
+                    "'SQLGetData' for DECIMAL VARCHAR failed, column index: {index}, query: '{query}', column type: \
+                     {odbc_type},  return: {ret}, diagnostics: '{diagnostics}'"
                 )));
             }
-            text.extend_from_slice(&buffer[..MAX_PART]);
+        };
+        if part.length == SQL_NULL_DATA {
+            return Ok(TextPart::Null);
         }
-        Ok(Some(String::from_utf8(text).unwrap_or_else(|error| {
-            String::from_utf8_lossy(error.as_bytes()).into_owned()
-        })))
+
+        let has_more = part.with_info && (part.length == SQL_NO_TOTAL || part.length > MAX_TEXT_PART as SQLLEN);
+        if has_more && quirks.var_len_data_single_part {
+            return Err(Error::invalid_input(format!(
+                "DECIMAL value fetched as text is longer than {MAX_TEXT_PART} characters and the driver does not \
+                 support reading it in parts, column index: {index}, query: '{query}', column type: {odbc_type}"
+            )));
+        }
+        if has_more {
+            return Ok(TextPart::More);
+        }
+        match usize::try_from(part.length) {
+            Ok(length @ ..=MAX_TEXT_PART) => Ok(TextPart::Last(length)),
+            _ => Err(Error::invalid_input(format!(
+                "'SQLGetData' for DECIMAL VARCHAR returned invalid length: {}, column index: {index}, query: \
+                 '{query}', column type: {odbc_type}",
+                part.length
+            ))),
+        }
     }
 
     fn misfit(&self, source: Source<'_>, reason: &str, value: &str) -> Error {

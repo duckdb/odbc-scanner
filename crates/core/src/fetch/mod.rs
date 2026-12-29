@@ -139,6 +139,7 @@ fn write_values<T: WritableNativeElement<Write = T>>(
     let mut vector = vector.cast::<T>()?;
     vector.set_size(values.len())?;
     let mut writer = vector.writer()?;
+
     for (row, value) in values.enumerate() {
         writer.set_option(row, value.as_ref())?;
     }

@@ -275,6 +275,7 @@ impl Ends {
         let mut vector = vector.cast::<T>()?;
         vector.set_size(self.0.len())?;
         let mut writer = vector.writer()?;
+
         for (row, range) in self.ranges().enumerate() {
             writer.set_option(row, range.map(&value))?;
         }

@@ -70,6 +70,7 @@ impl TableFunctionCallbacks for ListDrivers {
         let mut descriptions = descriptions.cast::<String>()?;
         descriptions.set_size(drivers.len())?;
         let mut writer = descriptions.writer()?;
+
         for (row, driver) in drivers.iter().enumerate() {
             writer.set(row, &driver.description)?;
         }
@@ -78,6 +79,7 @@ impl TableFunctionCallbacks for ListDrivers {
         attributes.set_size(drivers.len())?;
         attributes.set_child_size(drivers.iter().map(|driver| driver.attributes.len()).sum())?;
         let mut writer = attributes.map_writer()?;
+
         for (row, driver) in drivers.iter().enumerate() {
             let entries = driver.attributes.iter();
             let entries: Vec<_> = entries
@@ -113,6 +115,7 @@ fn parse_attributes(text: &str) -> Vec<(String, String)> {
     if text.len() < 3 {
         return Vec::new();
     }
+
     let entries = text.split('\0').map(trim).filter(|entry| !entry.is_empty());
     entries
         .map(|entry| {

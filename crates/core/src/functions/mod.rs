@@ -55,6 +55,7 @@ impl FirstRow for VectorCollection {
         if vector.reader()?.is_null(0)? {
             return Ok(None);
         }
+
         let id = type_id(vector.logical_type())?;
         if id != T::Element::TYPE_ID {
             return Err(Error::invalid_input(format!(
@@ -64,6 +65,7 @@ impl FirstRow for VectorCollection {
                 T::Element::TYPE_ID as u32
             )));
         }
+
         let vector = vector.cast::<T::Element>()?;
         let value = vector.reader()?.get(0)?;
         Ok(value.map(T::from_element))

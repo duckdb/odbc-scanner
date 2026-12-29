@@ -161,6 +161,7 @@ unsafe fn read_access_token(value: SQLPOINTER) -> Result<String, Diagnostic> {
     if size > MAX_TOKEN_SIZE {
         return Err(Diagnostic::invalid_attribute_value());
     }
+
     let units = SQLINTEGER::try_from(size / 2).unwrap_or(0);
     // SAFETY: the text follows the length.
     unsafe { read_text(value.byte_add(4).cast(), units) }

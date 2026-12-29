@@ -14,6 +14,7 @@ use duckdb_neo::{
     types::Any,
     vector::Unknown,
 };
+use odbc_defs::SQLRETURN;
 
 use super::CATEGORY;
 use crate::{
@@ -21,7 +22,7 @@ use crate::{
     column::{Column, check_same},
     connection::{Cancellable, ConnectionArgument, ConnectionStatement, ScanLease, verify_external_access},
     fetch::{ColumnFetcher, Source, column_fetcher},
-    param::{ParamSet, expected_types},
+    param::ParamSet,
     quirks::Quirks,
     sync::lock,
 };
@@ -58,11 +59,15 @@ struct BoundQuery {
 /// The prepared statement and the buffers it reads from and writes to.
 struct Execution {
     /// `None` once the connection was closed.
-    statement: Option<ConnectionStatement>,
-    query: String,
-    quirks: Quirks,
+    prepared: Option<PreparedQuery>,
     params: ParamSet,
     fetchers: Vec<Box<dyn ColumnFetcher>>,
+}
+
+struct PreparedQuery {
+    statement: ConnectionStatement,
+    query: String,
+    quirks: Quirks,
 }
 
 /// One run of the query. It keeps the connection from being used or closed by others.
@@ -84,7 +89,7 @@ enum ScanState {
 impl Drop for Scan {
     fn drop(&mut self) {
         if self.lease.closes_connection() {
-            lock(&self.execution).statement = None;
+            lock(&self.execution).prepared = None;
         }
     }
 }
@@ -103,9 +108,9 @@ impl TableFunctionCallbacks for Query {
         let id = bound.connection_id;
         let lease = ScanLease::take("odbc_query", id, bound.close_connection)?;
         let cancellable = lock(&bound.execution)
-            .statement
+            .prepared
             .as_ref()
-            .map(|statement| Cancellable::new(id, statement));
+            .map(|prepared| Cancellable::new(id, &prepared.statement));
         Ok(Some(Scan {
             state: Mutex::new(ScanState::Pending),
             execution: Arc::clone(&bound.execution),
@@ -165,10 +170,7 @@ fn bind(context: &Context, input: &TableBindInput<'_>) -> Result<BoundQuery> {
     let mut columns = Column::describe_all(&statement, &query)?;
     // The driver of SQL Server crashes when parameters are described before columns.
     let params = match params {
-        Some(mut params) => {
-            params.expect_types(&expected_types(&statement, &query)?, &quirks, &query)?;
-            params
-        }
+        Some(params) => params.described(&statement, &quirks, &query)?,
         None => ParamSet::default(),
     };
 
@@ -188,9 +190,11 @@ fn bind(context: &Context, input: &TableBindInput<'_>) -> Result<BoundQuery> {
         ignore_exec_failure,
         columns,
         execution: Arc::new(Mutex::new(Execution {
-            statement: Some(statement),
-            query,
-            quirks,
+            prepared: Some(PreparedQuery {
+                statement,
+                query,
+                quirks,
+            }),
             params,
             fetchers,
         })),
@@ -200,91 +204,93 @@ fn bind(context: &Context, input: &TableBindInput<'_>) -> Result<BoundQuery> {
 impl Execution {
     /// Executes the statement. When it has no columns, writes the number of changed rows.
     fn start(&mut self, bound: &BoundQuery, output: &mut DataChunk<'_>) -> Result<ScanState> {
-        let Self {
+        let prepared = self.prepared.as_ref().ok_or_else(closed)?;
+        let PreparedQuery {
             statement,
             query,
             quirks,
-            params,
-            fetchers,
-        } = self;
-        let statement = statement.as_ref().ok_or_else(closed)?;
+        } = prepared;
+        self.fetchers.iter_mut().for_each(|fetcher| fetcher.reset());
 
-        fetchers.iter_mut().for_each(|fetcher| fetcher.reset());
-        params.forget_bindings();
+        self.params.forget_bindings();
         // SAFETY: the parameters live next to the statement, and are not resized.
-        unsafe { params.bind(statement, quirks, query)? };
+        unsafe { self.params.bind(statement, quirks, query)? };
         if quirks.reset_stmt_before_execute {
-            statement.close_cursor().map_err(|ret| {
-                let what = format!("'SQLFreeStmt' with SQL_CLOSE (reset_stmt_before_execute) failed, query: '{query}'");
-                statement.error(what, ret)
-            })?;
+            prepared.close_cursor(" (reset_stmt_before_execute)")?;
         }
         // SAFETY: the bound parameters are live, and the lock on `self` keeps others away from them.
         if let Err(ret) = unsafe { statement.execute() } {
             if bound.ignore_exec_failure {
                 return Ok(ScanState::Finished);
             }
-            return Err(statement.error(format!("'SQLExecute' failed, query: '{query}'"), ret));
+            return Err(prepared.error("'SQLExecute' failed", ret));
         }
 
         check_same(&bound.columns, &Column::describe_all(statement, query)?, query)?;
         if bound.columns.is_empty() {
-            let count = statement
-                .changed_rows()
-                .map_err(|ret| statement.error(format!("'SQLRowCount' failed, DDL/DML query: '{query}'"), ret))?;
-            let mut vector = output.get_vector_at_mut::<i64>(0)?;
-            vector.set_size(1)?;
-            vector.writer()?.set(0, &(count as i64))?;
+            prepared.write_changed_rows(output)?;
             return Ok(ScanState::Finished);
         }
-
-        let source = Source {
-            statement,
-            query,
-            quirks,
-        };
-        for fetcher in fetchers {
+        for fetcher in &mut self.fetchers {
             // SAFETY: the fetchers live next to the statement, and are boxed.
-            unsafe { fetcher.bind(source)? };
+            unsafe { fetcher.bind(prepared.source())? };
         }
         Ok(ScanState::Fetching)
     }
 
     fn fetch_chunk(&mut self, output: &mut DataChunk<'_>) -> Result<ScanState> {
-        let Self {
-            statement,
-            query,
-            quirks,
-            fetchers,
-            ..
-        } = self;
-        let statement = statement.as_ref().ok_or_else(closed)?;
-        let source = Source {
-            statement,
-            query,
-            quirks,
-        };
-
+        let prepared = self.prepared.as_ref().ok_or_else(closed)?;
         let mut state = ScanState::Fetching;
+
         for _ in 0..output.capacity()? {
             // SAFETY: the bound columns are live, and the lock on `self` keeps others away from them.
-            let has_row = unsafe { statement.fetch() }
-                .map_err(|ret| statement.error(format!("'SQLFetch' failed, query: '{query}'"), ret))?;
+            let has_row =
+                unsafe { prepared.statement.fetch() }.map_err(|ret| prepared.error("'SQLFetch' failed", ret))?;
             if !has_row {
-                statement.close_cursor().map_err(|ret| {
-                    statement.error(format!("'SQLFreeStmt' with SQL_CLOSE failed, query: '{query}'"), ret)
-                })?;
+                prepared.close_cursor("")?;
                 state = ScanState::Finished;
                 break;
             }
-            for fetcher in fetchers.iter_mut() {
-                fetcher.fetch(source)?;
+            for fetcher in &mut self.fetchers {
+                fetcher.fetch(prepared.source())?;
             }
         }
-        for (index, fetcher) in fetchers.iter_mut().enumerate() {
+
+        for (index, fetcher) in self.fetchers.iter_mut().enumerate() {
             fetcher.write(output.get_vector_at_mut::<Unknown>(index)?)?;
         }
         Ok(state)
+    }
+}
+
+impl PreparedQuery {
+    fn source(&self) -> Source<'_> {
+        Source {
+            statement: &self.statement,
+            query: &self.query,
+            quirks: &self.quirks,
+        }
+    }
+
+    fn error(&self, what: &str, ret: SQLRETURN) -> Error {
+        self.statement.error(format!("{what}, query: '{}'", self.query), ret)
+    }
+
+    /// `reason` is added to the error.
+    fn close_cursor(&self, reason: &str) -> Result<()> {
+        self.statement
+            .close_cursor()
+            .map_err(|ret| self.error(&format!("'SQLFreeStmt' with SQL_CLOSE{reason} failed"), ret))
+    }
+
+    fn write_changed_rows(&self, output: &mut DataChunk<'_>) -> Result<()> {
+        let count = self.statement.changed_rows().map_err(|ret| {
+            let what = format!("'SQLRowCount' failed, DDL/DML query: '{}'", self.query);
+            self.statement.error(what, ret)
+        })?;
+        let mut vector = output.get_vector_at_mut::<i64>(0)?;
+        vector.set_size(1)?;
+        vector.writer()?.set(0, &(count as i64))
     }
 }
 

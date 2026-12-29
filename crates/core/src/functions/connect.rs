@@ -106,6 +106,7 @@ fn null_argument(name: &str) -> Error {
 
 fn with_credentials(mut url: String, username: &str, password: &str) -> Result<String> {
     let upper = url.to_ascii_uppercase();
+
     for (key, name) in [("UID", "username"), ("PWD", "password")] {
         if upper.contains(key) {
             return Err(Error::invalid_input(format!(
@@ -126,6 +127,7 @@ fn connection_attributes(arguments: &VectorCollection) -> Result<Option<Vec<Conn
     if count <= 1 {
         return Ok(None);
     }
+
     let vector = arguments.get_untyped_vector_at(count - 1)?;
     if vector.logical_type().id()? != LogicalTypeID::Map {
         return Ok(None);

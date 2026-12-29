@@ -73,6 +73,7 @@ impl TableFunctionCallbacks for ListDataSources {
             let mut vector = vector.cast::<String>()?;
             vector.set_size(sources.len())?;
             let mut writer = vector.writer()?;
+
             for (row, source) in sources.iter().enumerate() {
                 writer.set(row, column(source))?;
             }

@@ -319,6 +319,7 @@ impl Rule {
         if !matches {
             return false;
         }
+
         let number = self.matched_calls.fetch_add(1, Ordering::Relaxed) + 1;
         self.call.is_none_or(|wanted| wanted == number)
     }
@@ -476,6 +477,7 @@ impl Parser {
                 break;
             }
         }
+
         let widths = [Some(&behaviour.columns), behaviour.executed_columns.as_ref()];
         for rows in &behaviour.rows {
             if !widths
@@ -588,6 +590,7 @@ impl Parser {
             other => return Self::unexpected(other, "a column name"),
         };
         let mut column = Column::new(name, self.data_type()?);
+
         loop {
             if self.accept_word("UNSIGNED") {
                 column.unsigned = true;
@@ -637,6 +640,7 @@ impl Parser {
         effect: impl FnOnce(&mut Self) -> ParseResult<Effect>,
     ) -> ParseResult<Arc<Rule>> {
         let (mut column, mut row, mut call) = (None, None, None);
+
         loop {
             if self.accept_word("COLUMN") {
                 column = Some(self.integer()?);

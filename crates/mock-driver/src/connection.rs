@@ -99,6 +99,7 @@ fn parse_connection_string(text: &str) -> Vec<(String, String)> {
         if let Some(braced) = after.strip_prefix('{') {
             let mut characters = braced.char_indices().peekable();
             let mut end = braced.len();
+
             while let Some((index, character)) = characters.next() {
                 if character != '}' {
                     value.push(character);
@@ -234,6 +235,7 @@ impl Connection {
         if !is_connection_attribute(attribute) || attribute == SQL_COPT_SS_ACCESS_TOKEN {
             return Err(Diagnostic::unknown_attribute().into());
         }
+
         let value = lock(&self.state).attributes.get(&attribute).copied().unwrap_or(0);
         Ok((value, completion))
     }

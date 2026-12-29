@@ -81,6 +81,7 @@ impl<'a> Lexer<'a> {
     fn quoted(&mut self, quote: char) -> ParseResult<String> {
         let mut text = String::new();
         let mut characters = self.rest.char_indices().skip(1).peekable();
+
         while let Some((index, character)) = characters.next() {
             if character != quote {
                 text.push(character);
@@ -119,6 +120,7 @@ impl<'a> Lexer<'a> {
 pub fn count_parameter_markers(sql: &str) -> usize {
     let mut count = 0;
     let mut characters = sql.chars().peekable();
+
     while let Some(character) = characters.next() {
         match character {
             '?' => count += 1,

@@ -262,6 +262,7 @@ pub fn check_same(expected: &[Column], actual: &[Column], query: &str) -> Result
             actual.len()
         )));
     }
+
     let mut names = expected.iter().zip(actual).enumerate();
     match names.find(|(_, (expected, actual))| expected.name != actual.name) {
         Some((index, (expected, actual))) => Err(Error::invalid_input(format!(

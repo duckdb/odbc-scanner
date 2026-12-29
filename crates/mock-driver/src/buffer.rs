@@ -54,6 +54,7 @@ pub unsafe fn write_value(
     if target.is_null() {
         return Err(Diagnostic::null_pointer());
     }
+
     let capacity = usize::try_from(buffer_length).map_err(|_| Diagnostic::invalid_length())?;
     let rest = encoded.bytes.get(offset..).unwrap_or_default();
     let room = match encoded.layout {
@@ -95,6 +96,7 @@ pub unsafe fn write_text(text: &str, target: SQLPOINTER, size: SQLSMALLINT) -> R
     if target.is_null() {
         return Ok((length, false));
     }
+
     let encoded = Encoded::new(bytes, Layout::Characters(2));
     // SAFETY: the caller guarantees the target.
     let written = unsafe { write_value(&encoded, 0, target, size.into()) }?;
@@ -110,6 +112,7 @@ pub unsafe fn read_text(text: *const SQLWCHAR, length: SQLINTEGER) -> Result<Str
     if text.is_null() {
         return Err(Diagnostic::null_pointer());
     }
+
     let count = if length == SQL_NTS {
         // SAFETY: the caller guarantees a terminator.
         (0..)

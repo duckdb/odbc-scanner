@@ -108,6 +108,7 @@ where
         if !source.quirks.enable_columns_binding {
             return Ok(());
         }
+
         let binding = self.bound.binding(self.bound_c_type);
         let Place { index, odbc_type } = &self.place;
         // SAFETY: the box keeps the value and the indicator in place for as long as the caller keeps the fetcher.
