@@ -1,4 +1,10 @@
-//! Conversions between DuckDB's day and microsecond counts and calendar fields.
+//! Conversions between DuckDB's day and microsecond counts, calendar fields and ODBC's structs.
+
+use duckdb_neo::types::{DateValue, TimeValue, TimestampValue};
+use odbc_defs::{
+    vendor::{SQL_SS_TIME2_STRUCT, SQL_SS_TIMESTAMPOFFSET_STRUCT},
+    *,
+};
 
 const MICROS_PER_SECOND: i64 = 1_000_000;
 const MICROS_PER_MINUTE: i64 = 60 * MICROS_PER_SECOND;
@@ -30,7 +36,7 @@ pub struct Timestamp {
 impl Date {
     // See https://howardhinnant.github.io/date_algorithms.html: years start in March, and eras have 400 years.
 
-    pub fn from_days(days: i32) -> Self {
+    fn from_days(days: i32) -> Self {
         let days = i64::from(days) + 719_468;
         let era = days.div_euclid(146_097);
         let day_of_era = days.rem_euclid(146_097);
@@ -52,7 +58,7 @@ impl Date {
         }
     }
 
-    pub fn to_days(self) -> i32 {
+    fn to_days(self) -> i32 {
         let month = i64::from(self.month);
         let year = i64::from(self.year) - i64::from(month <= 2);
         let era = year.div_euclid(400);
@@ -65,7 +71,7 @@ impl Date {
 }
 
 impl Time {
-    pub fn from_micros(micros: i64) -> Self {
+    fn from_micros(micros: i64) -> Self {
         Self {
             hour: (micros / MICROS_PER_HOUR) as i8,
             minute: (micros % MICROS_PER_HOUR / MICROS_PER_MINUTE) as i8,
@@ -83,7 +89,7 @@ impl Time {
 }
 
 impl Timestamp {
-    pub fn from_micros(micros: i64) -> Self {
+    fn from_micros(micros: i64) -> Self {
         Self {
             date: Date::from_days(micros.div_euclid(MICROS_PER_DAY) as i32),
             time: Time::from_micros(micros.rem_euclid(MICROS_PER_DAY)),
@@ -92,6 +98,136 @@ impl Timestamp {
 
     pub fn to_micros(self) -> i64 {
         i64::from(self.date.to_days()) * MICROS_PER_DAY + self.time.to_micros()
+    }
+}
+
+macro_rules! duckdb_values {
+    ($($value:ident <=> $fields:ident by $from:ident, $to:ident;)+) => {
+        $(impl From<$value> for $fields {
+            fn from($value(count): $value) -> Self {
+                Self::$from(count)
+            }
+        }
+
+        impl From<$fields> for $value {
+            fn from(fields: $fields) -> Self {
+                Self(fields.$to())
+            }
+        })+
+    };
+}
+
+duckdb_values! {
+    DateValue <=> Date by from_days, to_days;
+    TimeValue <=> Time by from_micros, to_micros;
+    TimestampValue <=> Timestamp by from_micros, to_micros;
+}
+
+// ODBC counts fractions of a second in nanoseconds.
+
+impl From<SQL_DATE_STRUCT> for Date {
+    fn from(date: SQL_DATE_STRUCT) -> Self {
+        Self {
+            year: date.year.into(),
+            month: date.month as i8,
+            day: date.day as i8,
+        }
+    }
+}
+
+impl From<Date> for SQL_DATE_STRUCT {
+    fn from(date: Date) -> Self {
+        Self {
+            year: date.year as SQLSMALLINT,
+            month: date.month as SQLUSMALLINT,
+            day: date.day as SQLUSMALLINT,
+        }
+    }
+}
+
+impl From<SQL_TIME_STRUCT> for Time {
+    fn from(time: SQL_TIME_STRUCT) -> Self {
+        Self {
+            hour: time.hour as i8,
+            minute: time.minute as i8,
+            second: time.second as i8,
+            micros: 0,
+        }
+    }
+}
+
+impl From<Time> for SQL_TIME_STRUCT {
+    fn from(time: Time) -> Self {
+        Self {
+            hour: time.hour as SQLUSMALLINT,
+            minute: time.minute as SQLUSMALLINT,
+            second: time.second as SQLUSMALLINT,
+        }
+    }
+}
+
+impl From<SQL_SS_TIME2_STRUCT> for Time {
+    fn from(time: SQL_SS_TIME2_STRUCT) -> Self {
+        let SQL_SS_TIME2_STRUCT {
+            hour,
+            minute,
+            second,
+            fraction,
+        } = time;
+        Self {
+            micros: fraction / 1000,
+            ..SQL_TIME_STRUCT { hour, minute, second }.into()
+        }
+    }
+}
+
+impl From<Time> for SQL_SS_TIME2_STRUCT {
+    fn from(time: Time) -> Self {
+        let SQL_TIME_STRUCT { hour, minute, second } = time.into();
+        Self {
+            hour,
+            minute,
+            second,
+            fraction: time.micros * 1000,
+        }
+    }
+}
+
+macro_rules! timestamp_from {
+    ($($sql_struct:ident),+) => {
+        $(impl From<$sql_struct> for Timestamp {
+            fn from(timestamp: $sql_struct) -> Self {
+                let $sql_struct { year, month, day, hour, minute, second, fraction, .. } = timestamp;
+                Self {
+                    date: SQL_DATE_STRUCT { year, month, day }.into(),
+                    time: SQL_SS_TIME2_STRUCT { hour, minute, second, fraction }.into(),
+                }
+            }
+        })+
+    };
+}
+
+// The timestamp with an offset becomes the local one.
+timestamp_from!(SQL_TIMESTAMP_STRUCT, SQL_SS_TIMESTAMPOFFSET_STRUCT);
+
+impl From<Timestamp> for SQL_TIMESTAMP_STRUCT {
+    fn from(Timestamp { date, time }: Timestamp) -> Self {
+        let SQL_DATE_STRUCT { year, month, day } = date.into();
+        let SQL_SS_TIME2_STRUCT {
+            hour,
+            minute,
+            second,
+            fraction,
+        } = time.into();
+        Self {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            fraction,
+        }
     }
 }
 
@@ -149,5 +285,24 @@ mod tests {
         let time = Time::from_micros(MICROS_PER_DAY);
         assert_eq!((time.hour, time.minute, time.second, time.micros), (24, 0, 0, 0));
         assert_eq!(time.to_micros(), MICROS_PER_DAY);
+    }
+
+    #[test]
+    fn structs_round_trip_but_for_nanoseconds() {
+        let value = SQL_TIMESTAMP_STRUCT {
+            year: -44,
+            month: 3,
+            day: 15,
+            hour: 23,
+            minute: 58,
+            second: 59,
+            fraction: 123_456_789,
+        };
+        let expected = SQL_TIMESTAMP_STRUCT {
+            fraction: 123_456_000,
+            ..value
+        };
+        let timestamp = TimestampValue::from(Timestamp::from(value));
+        assert_eq!(SQL_TIMESTAMP_STRUCT::from(Timestamp::from(timestamp)), expected);
     }
 }

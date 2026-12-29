@@ -14,7 +14,7 @@ use crate::{
     handle::{Completion, Failure, Header, OdbcHandle, Outcome, lock},
     journal::Journal,
     names::{completion_name, connection_attribute_name, is_connection_attribute},
-    script::{Behaviour, Call, Diagnostic, Effect, Function, Rule, Target, parse_behaviour},
+    script::{Behaviour, Call, Diagnostic, Effect, Function, Rule, Target},
 };
 
 /// The token that the driver refuses, for tests of that failure.
@@ -160,7 +160,7 @@ impl Connection {
                     "DBMS" => state.dbms_name = value,
                     "DRIVER_NAME" => state.driver_name = value,
                     "DEFINE" => {
-                        let behaviour = parse_behaviour(&value).map_err(|error| {
+                        let behaviour: Behaviour = value.parse().map_err(|error| {
                             Diagnostic::new("HY000", format!("[Mock] Invalid DEFINE option: {error}"))
                         })?;
                         state.rules.extend(behaviour.rules);
@@ -324,7 +324,7 @@ mod tests {
     fn the_latest_matching_definition_wins() {
         let connection = Connection::new();
         for count in [1, 2] {
-            let behaviour = parse_behaviour(&format!("COUNT {count}")).unwrap();
+            let behaviour = format!("COUNT {count}").parse().unwrap();
             connection.define(&Target::StatementsStartingWith("INSERT".to_owned()), &behaviour);
         }
         assert_eq!(connection.definition("INSERT INTO t").unwrap().row_count, Some(2));

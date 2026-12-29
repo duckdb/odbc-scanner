@@ -14,6 +14,7 @@ mod quirks;
 mod sync;
 mod temporal;
 mod text;
+mod uuid;
 
 use duckdb_neo::{Result, connection::FunctionRegistrar};
 

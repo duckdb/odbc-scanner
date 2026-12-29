@@ -16,8 +16,8 @@ use crate::{
     journal::Entry,
     lexer::count_parameter_markers,
     names::{c_type_name, descriptor_field_name, free_statement_option_name, is_c_type, sql_type_name},
-    script::{self, Behaviour, Call, Column, Command, DataType, Diagnostic, Function, Parts, Rows, Rule},
-    value::{Conversion, Layout, Value, decode, default_c_type, fixed_size},
+    script::{self, Behaviour, Call, Column, Command, DataType, Diagnostic, Function, Parts, Rows, Rule, SyntaxError},
+    value::{Conversion, Layout, Value, default_c_type, fixed_size},
 };
 
 /// `SQL_NTS` as an indicator.
@@ -156,7 +156,7 @@ impl Prepared {
         let syntax_error = |message: String| Diagnostic::new("42000", format!("[Mock] Syntax error: {message}"));
         let mut parameter_count = count_parameter_markers(text);
         let action = if script::is_command(text) {
-            match script::parse(text).map_err(|error| syntax_error(error.to_string()))? {
+            match text.parse().map_err(|SyntaxError(message)| syntax_error(message))? {
                 Command::Behave(behaviour) => Action::Behave(behaviour),
                 command => {
                     parameter_count = 0;
@@ -383,7 +383,7 @@ impl BoundParameter {
         }
         // SAFETY: the application promises this many bytes.
         let bytes = unsafe { read_bytes(self.target.pointer, length) };
-        decode(&bytes, c_type, self.sql_type).ok_or_else(Diagnostic::invalid_c_type)
+        Value::decode(&bytes, c_type, self.sql_type).ok_or_else(Diagnostic::invalid_c_type)
     }
 }
 

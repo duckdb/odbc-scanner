@@ -8,7 +8,7 @@ use odbc_defs::*;
 use super::{ColumnFetcher, Place, Source, fixed::Bound, write_values};
 use crate::{
     column::OdbcType,
-    decimal::{Misfit, Number},
+    decimal::{Misfit, NotANumber, Number},
 };
 
 const TEXT_CAPACITY: usize = 512;
@@ -230,7 +230,8 @@ impl ColumnFetcher for DecimalFetcher {
             let number = text
                 .as_ref()
                 .map(|text| {
-                    Number::parse(text).ok_or_else(|| self.misfit(source, "value is not a finite decimal number", text))
+                    text.parse()
+                        .map_err(|NotANumber| self.misfit(source, "value is not a finite decimal number", text))
                 })
                 .transpose()?;
             (number, text)

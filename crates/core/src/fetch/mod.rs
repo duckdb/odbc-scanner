@@ -9,7 +9,7 @@ mod long;
 
 use duckdb_neo::{
     Result,
-    types::{DateValue, TimeValue, TimestampNsValue, TimestampTzValue, TimestampValue, UuidValueRaw},
+    types::{DateValue, TimeValue, TimestampNsValue, TimestampTzValue, TimestampValue},
     vector::{Unknown, Vector, WritableNativeElement},
 };
 use odbc_defs::{
@@ -27,6 +27,7 @@ use crate::{
     odbc::{DataPart, Statement},
     quirks::Quirks,
     temporal::{Date, Time, Timestamp},
+    uuid::ToUuid,
 };
 
 /// The statement a column is fetched from.
@@ -93,52 +94,29 @@ pub fn column_fetcher(column: &Column, kind: ColumnKind, index: SQLUSMALLINT) ->
         ColumnKind::Decimal => Box::new(DecimalFetcher::new(place, &column.odbc_type)),
         ColumnKind::Text => Box::new(TextFetcher::new(index)),
         ColumnKind::Blob => Box::new(BlobFetcher::new(index)),
-        ColumnKind::Uuid => Box::new(FixedFetcher::new(place, SQL_C_GUID, uuid)),
-        ColumnKind::Date => Box::new(FixedFetcher::new(place, SQL_C_TYPE_DATE, date)),
-        ColumnKind::Time => Box::new(FixedFetcher::new(place, SQL_C_TYPE_TIME, time)),
+        ColumnKind::Uuid => Box::new(FixedFetcher::new(place, SQL_C_GUID, SQLGUID::to_uuid)),
+        ColumnKind::Date => Box::new(FixedFetcher::new(place, SQL_C_TYPE_DATE, |date: SQL_DATE_STRUCT| {
+            DateValue::from(Date::from(date))
+        })),
+        ColumnKind::Time => Box::new(FixedFetcher::new(place, SQL_C_TYPE_TIME, |time: SQL_TIME_STRUCT| {
+            TimeValue::from(Time::from(time))
+        })),
         ColumnKind::TimeWithFraction => {
-            Box::new(FixedFetcher::new(place, SQL_C_BINARY, time_with_fraction).reported_as(SQL_SS_TIME2))
+            let convert = |time: SQL_SS_TIME2_STRUCT| TimeValue::from(Time::from(time));
+            Box::new(FixedFetcher::new(place, SQL_C_BINARY, convert).reported_as(SQL_SS_TIME2))
         }
-        ColumnKind::Timestamp => Box::new(FixedFetcher::new(place, SQL_C_TYPE_TIMESTAMP, timestamp)),
+        ColumnKind::Timestamp => {
+            let convert = |timestamp: SQL_TIMESTAMP_STRUCT| TimestampValue::from(Timestamp::from(timestamp));
+            Box::new(FixedFetcher::new(place, SQL_C_TYPE_TIMESTAMP, convert))
+        }
         ColumnKind::TimestampNs => Box::new(FixedFetcher::new(place, SQL_C_TYPE_TIMESTAMP, timestamp_ns)),
         ColumnKind::TimestampWithOffset => Box::new(FixedFetcher::new(place, SQL_C_BINARY, timestamp_with_offset)),
     }
 }
 
-fn uuid(guid: SQLGUID) -> UuidValueRaw {
-    let mut bytes = [0; 16];
-    bytes[..4].copy_from_slice(&guid.Data1.to_be_bytes());
-    bytes[4..6].copy_from_slice(&guid.Data2.to_be_bytes());
-    bytes[6..8].copy_from_slice(&guid.Data3.to_be_bytes());
-    bytes[8..].copy_from_slice(&guid.Data4);
-    UuidValueRaw::from_bytes(bytes)
-}
-
-fn date(date: SQL_DATE_STRUCT) -> DateValue {
-    DateValue(calendar_date(date.year, date.month, date.day).to_days())
-}
-
-fn time(time: SQL_TIME_STRUCT) -> TimeValue {
-    TimeValue(time_of_day(time.hour, time.minute, time.second, 0).to_micros())
-}
-
-fn time_with_fraction(time: SQL_SS_TIME2_STRUCT) -> TimeValue {
-    TimeValue(time_of_day(time.hour, time.minute, time.second, time.fraction).to_micros())
-}
-
-fn timestamp(timestamp: SQL_TIMESTAMP_STRUCT) -> TimestampValue {
-    TimestampValue(
-        Timestamp {
-            date: calendar_date(timestamp.year, timestamp.month, timestamp.day),
-            time: time_of_day(timestamp.hour, timestamp.minute, timestamp.second, timestamp.fraction),
-        }
-        .to_micros(),
-    )
-}
-
 /// Timestamps out of range become the closest one. The fraction counts away from the epoch.
 fn timestamp_ns(value: SQL_TIMESTAMP_STRUCT) -> TimestampNsValue {
-    let TimestampValue(micros) = timestamp(SQL_TIMESTAMP_STRUCT { fraction: 0, ..value });
+    let TimestampValue(micros) = Timestamp::from(SQL_TIMESTAMP_STRUCT { fraction: 0, ..value }).into();
     let nanos = micros
         .unsigned_abs()
         .saturating_mul(1000)
@@ -148,29 +126,9 @@ fn timestamp_ns(value: SQL_TIMESTAMP_STRUCT) -> TimestampNsValue {
 }
 
 fn timestamp_with_offset(value: SQL_SS_TIMESTAMPOFFSET_STRUCT) -> TimestampTzValue {
-    let local = Timestamp {
-        date: calendar_date(value.year, value.month, value.day),
-        time: time_of_day(value.hour, value.minute, value.second, value.fraction),
-    };
+    let TimestampValue(local) = Timestamp::from(value).into();
     let offset_minutes = i64::from(value.timezone_hour) * 60 + i64::from(value.timezone_minute);
-    TimestampTzValue(local.to_micros() - offset_minutes * 60_000_000)
-}
-
-fn calendar_date(year: SQLSMALLINT, month: SQLUSMALLINT, day: SQLUSMALLINT) -> Date {
-    Date {
-        year: year.into(),
-        month: month as i8,
-        day: day as i8,
-    }
-}
-
-fn time_of_day(hour: SQLUSMALLINT, minute: SQLUSMALLINT, second: SQLUSMALLINT, nanos: SQLUINTEGER) -> Time {
-    Time {
-        hour: hour as i8,
-        minute: minute as i8,
-        second: second as i8,
-        micros: nanos / 1000,
-    }
+    TimestampTzValue(local - offset_minutes * 60_000_000)
 }
 
 /// Writes a value of fixed size into each row of `vector`.
@@ -204,11 +162,6 @@ mod tests {
     }
 
     #[test]
-    fn timestamps_drop_nanoseconds() {
-        assert_eq!(timestamp(stamp(1970, 1, 123_456_789)), TimestampValue(1_123_456));
-    }
-
-    #[test]
     fn nanosecond_timestamps_saturate() {
         assert_eq!(timestamp_ns(stamp(1970, 1, 5)), TimestampNsValue(1_000_000_005));
         assert_eq!(timestamp_ns(stamp(9999, 0, 0)), TimestampNsValue(i64::MAX));
@@ -227,17 +180,5 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(timestamp_with_offset(value), TimestampTzValue(30 * 60_000_000));
-    }
-
-    #[test]
-    fn guids_keep_their_canonical_order() {
-        let guid = SQLGUID {
-            Data1: 0x0011_2233,
-            Data2: 0x4455,
-            Data3: 0x6677,
-            Data4: [0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff],
-        };
-        let expected = 0x0011_2233_4455_6677_8899_aabb_ccdd_eeff_u128;
-        assert_eq!(uuid(guid).to_bytes(), expected.to_be_bytes());
     }
 }

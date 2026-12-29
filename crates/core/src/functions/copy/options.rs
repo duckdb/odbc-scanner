@@ -9,7 +9,7 @@ use duckdb_neo::{
     types::{List, Map},
 };
 
-use super::type_mapping::{default_column_types, type_from_name};
+use super::type_mapping::{TypeName, default_column_types};
 use crate::{arguments::named, dbms::Dbms, quirks::Quirks, text::trim};
 
 const DEFAULT_BATCH_SIZE: u32 = 16;
@@ -156,7 +156,7 @@ fn parse_column_types(arguments: &BindArguments<'_>, dbms: Dbms) -> Result<HashM
         if name.is_empty() {
             return Err(error("keys must be not blank"));
         }
-        let id = type_from_name(name)?;
+        let id = LogicalTypeID::from_type_name(name)?;
         let column_type = column_type.as_deref().ok_or_else(|| error("values must be not NULL"))?;
         let column_type = trim(column_type);
         if column_type.is_empty() {

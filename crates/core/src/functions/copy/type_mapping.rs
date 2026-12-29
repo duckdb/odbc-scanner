@@ -49,19 +49,25 @@ const TYPE_NAMES: &[(LogicalTypeID, &str)] = &[
     (LogicalTypeID::SqlNull, "DUCKDB_TYPE_SQLNULL"),
 ];
 
-pub fn type_from_name(name: &str) -> Result<LogicalTypeID> {
-    let mut names = TYPE_NAMES.iter();
-    names
-        .find(|(_, known)| *known == name)
-        .map(|(id, _)| *id)
-        .ok_or_else(|| Error::invalid_input(format!("Unknown DuckDB type name specified: '{name}'")))
+/// The names of types in options and errors.
+pub trait TypeName: Sized {
+    fn from_type_name(name: &str) -> Result<Self>;
+
+    fn type_name(self) -> &'static str;
 }
 
-fn type_name(id: LogicalTypeID) -> &'static str {
-    let mut names = TYPE_NAMES.iter();
-    names
-        .find(|(known, _)| *known == id)
-        .map_or(UNKNOWN_TYPE_NAME, |(_, name)| name)
+impl TypeName for LogicalTypeID {
+    fn from_type_name(name: &str) -> Result<Self> {
+        let known = TYPE_NAMES.iter().find(|(_, known)| *known == name);
+        known
+            .map(|(id, _)| *id)
+            .ok_or_else(|| Error::invalid_input(format!("Unknown DuckDB type name specified: '{name}'")))
+    }
+
+    fn type_name(self) -> &'static str {
+        let known = TYPE_NAMES.iter().find(|(known, _)| *known == self);
+        known.map_or(UNKNOWN_TYPE_NAME, |(_, name)| name)
+    }
 }
 
 type Mapping = &'static [(LogicalTypeID, &'static str)];
@@ -176,7 +182,7 @@ pub fn column_type(
         Error::invalid_input(format!(
             "'odbc_copy' error: column type not recognized, id: {}, name: '{}'",
             id as u32,
-            type_name(id)
+            id.type_name()
         ))
     })?;
     Ok(match decimal {
@@ -194,11 +200,11 @@ mod tests {
     #[test]
     fn type_names_round_trip() {
         for (id, name) in TYPE_NAMES {
-            assert_eq!(type_from_name(name).unwrap(), *id);
-            assert_eq!(type_name(*id), *name);
+            assert_eq!(LogicalTypeID::from_type_name(name).unwrap(), *id);
+            assert_eq!(id.type_name(), *name);
         }
-        assert!(type_from_name("INTEGER").is_err());
-        assert_eq!(type_name(LogicalTypeID::Variant), UNKNOWN_TYPE_NAME);
+        assert!(LogicalTypeID::from_type_name("INTEGER").is_err());
+        assert_eq!(LogicalTypeID::Variant.type_name(), UNKNOWN_TYPE_NAME);
     }
 
     #[test]

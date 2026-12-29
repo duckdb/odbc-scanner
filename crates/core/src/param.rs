@@ -20,11 +20,12 @@ use odbc_defs::{
 
 use crate::{
     arguments::type_id,
-    decimal,
+    decimal::OdbcDecimal,
     odbc::{ParameterBinding, Statement, WideText},
-    printf::{fixed, general},
+    printf::{Fixed, General},
     quirks::Quirks,
     temporal::{Date, Time, Timestamp},
+    uuid::ToGuid,
 };
 
 /// The code units of a text parameter that error messages show.
@@ -96,9 +97,9 @@ plain_params!(
 impl IntoParam for DecimalValue {
     fn into_param(self, quirks: &Quirks) -> ParamValue {
         if quirks.decimal_params_as_chars {
-            ParamValue::Digits(Digits::Narrow(decimal::to_text(&self).into_bytes()))
+            ParamValue::Digits(Digits::Narrow(self.to_text().into_bytes()))
         } else {
-            ParamValue::Numeric(decimal::to_struct(&self))
+            ParamValue::Numeric(self.to_numeric())
         }
     }
 }
@@ -131,78 +132,51 @@ impl IntoParam for BlobValue {
 
 impl IntoParam for UuidValueRaw {
     fn into_param(self, _quirks: &Quirks) -> ParamValue {
-        let bytes = self.to_bytes();
-        let (fields, rest) = bytes.split_at(8);
-        ParamValue::Uuid(SQLGUID {
-            Data1: u32::from_be_bytes([fields[0], fields[1], fields[2], fields[3]]),
-            Data2: u16::from_be_bytes([fields[4], fields[5]]),
-            Data3: u16::from_be_bytes([fields[6], fields[7]]),
-            Data4: std::array::from_fn(|index| rest[index]),
-        })
+        ParamValue::Uuid(self.to_guid())
     }
 }
 
 impl IntoParam for DateValue {
     fn into_param(self, _quirks: &Quirks) -> ParamValue {
-        let date = Date::from_days(self.0);
-        ParamValue::Date(SQL_DATE_STRUCT {
-            year: date.year as SQLSMALLINT,
-            month: date.month as SQLUSMALLINT,
-            day: date.day as SQLUSMALLINT,
-        })
+        ParamValue::Date(Date::from(self).into())
     }
 }
 
 impl IntoParam for TimeValue {
     fn into_param(self, quirks: &Quirks) -> ParamValue {
-        let time = Time::from_micros(self.0);
-        let (hour, minute, second) = (
-            time.hour as SQLUSMALLINT,
-            time.minute as SQLUSMALLINT,
-            time.second as SQLUSMALLINT,
-        );
+        let time = Time::from(self);
         if quirks.time_params_as_ss_time2 {
-            ParamValue::TimeWithFraction(SQL_SS_TIME2_STRUCT {
-                hour,
-                minute,
-                second,
-                fraction: time.micros * 1000,
-            })
+            ParamValue::TimeWithFraction(time.into())
         } else {
-            ParamValue::Time(SQL_TIME_STRUCT { hour, minute, second })
+            ParamValue::Time(time.into())
         }
     }
 }
 
 impl IntoParam for TimestampValue {
     fn into_param(self, quirks: &Quirks) -> ParamValue {
-        timestamp_param(self.0, 0, quirks)
+        timestamp_param(self, 0, quirks)
     }
 }
 
 impl IntoParam for TimestampTzValue {
     fn into_param(self, quirks: &Quirks) -> ParamValue {
-        timestamp_param(self.0, 0, quirks)
+        timestamp_param(TimestampValue(self.0), 0, quirks)
     }
 }
 
 impl IntoParam for TimestampNsValue {
     fn into_param(self, quirks: &Quirks) -> ParamValue {
-        timestamp_param(self.0 / 1000, self.0 % 1000, quirks)
+        timestamp_param(TimestampValue(self.0 / 1000), self.0 % 1000, quirks)
     }
 }
 
-fn timestamp_param(micros: i64, nanos: i64, quirks: &Quirks) -> ParamValue {
-    let Timestamp { date, time } = Timestamp::from_micros(micros);
-    let fraction = i64::from(time.micros) * 1000 + nanos;
+fn timestamp_param(timestamp: TimestampValue, nanos: i64, quirks: &Quirks) -> ParamValue {
+    let timestamp = SQL_TIMESTAMP_STRUCT::from(Timestamp::from(timestamp));
+    let fraction = i64::from(timestamp.fraction) + nanos;
     ParamValue::Timestamp(SQL_TIMESTAMP_STRUCT {
-        year: date.year as SQLSMALLINT,
-        month: date.month as SQLUSMALLINT,
-        day: date.day as SQLUSMALLINT,
-        hour: time.hour as SQLUSMALLINT,
-        minute: time.minute as SQLUSMALLINT,
-        second: time.second as SQLUSMALLINT,
         fraction: limit_digits(fraction, quirks.timestamp_max_fraction_precision) as SQLUINTEGER,
+        ..timestamp
     })
 }
 
@@ -265,7 +239,7 @@ impl ParamValue {
             Self::U64(value) => (value.into(), 38),
             other => return other,
         };
-        Self::Numeric(decimal::to_struct(&DecimalValue { value, width, scale: 0 }))
+        Self::Numeric(DecimalValue { value, width, scale: 0 }.to_numeric())
     }
 
     /// Numbers become text. Some drivers damage numbers that they convert to text themselves.
@@ -279,8 +253,8 @@ impl ParamValue {
             Self::U32(value) => value.to_string(),
             Self::I64(value) => value.to_string(),
             Self::U64(value) => value.to_string(),
-            Self::F32(value) => general(value.into(), 9),
-            Self::F64(value) => general(value, 17),
+            Self::F32(value) => General::<9>(value.into()).to_string(),
+            Self::F64(value) => General::<17>(value).to_string(),
             Self::Digits(Digits::Narrow(text)) if wide => String::from_utf8_lossy(&text).into_owned(),
             other => return other,
         };
@@ -411,8 +385,8 @@ impl ParamValue {
             Self::U32(value) => value,
             Self::I64(value) => value,
             Self::U64(value) => value,
-            Self::F32(value) => &fixed((*value).into()),
-            Self::F64(value) => &fixed(*value),
+            Self::F32(value) => &Fixed((*value).into()),
+            Self::F64(value) => &Fixed(*value),
             _ => return format!("failed, type: {sql_type},"),
         };
         format!("failed, type: {sql_type}, value: {value},")
