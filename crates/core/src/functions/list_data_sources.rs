@@ -1,6 +1,6 @@
 //! `odbc_list_data_sources`: the data sources (DSNs) registered with the driver manager.
 
-use std::{ptr::null_mut, sync::Mutex};
+use std::sync::Mutex;
 
 use duckdb_neo::{
     DuckDBType, Error, Result,
@@ -15,7 +15,7 @@ use duckdb_neo::{
 use odbc_defs::*;
 
 use super::{CATEGORY, Listing};
-use crate::odbc::{Environment, wide::narrow};
+use crate::odbc::{Environment, LISTING_ATTEMPTS, List};
 
 struct ListDataSources;
 
@@ -87,93 +87,18 @@ fn read_data_sources() -> Result<Vec<DataSource>> {
     Ok(sources)
 }
 
-/// Reads the sources from `first` on. The list can change between reading the lengths and the names.
 fn read_kind(environment: &Environment, first: SQLUSMALLINT, kind: &'static str) -> Result<Vec<DataSource>> {
-    const ATTEMPTS: usize = 4;
-    for _ in 0..ATTEMPTS {
-        let lengths = read_lengths(environment, first)?;
-        if let Some(sources) = read_names(environment, first, kind, &lengths)? {
-            return Ok(sources);
-        }
-    }
-    Err(Error::invalid_input(format!(
-        "'odbc_list_data_sources' error: unable to read data sources list due to data sources/names/descriptions size \
-         mismatch that can be caused by concurrent modifications of the registered data sources, attempts: {ATTEMPTS}"
-    )))
-}
-
-/// The directions that visit a list from `first` on.
-fn directions(first: SQLUSMALLINT) -> impl Iterator<Item = SQLUSMALLINT> {
-    std::iter::once(first).chain(std::iter::repeat(SQL_FETCH_NEXT as SQLUSMALLINT))
-}
-
-fn read_lengths(environment: &Environment, first: SQLUSMALLINT) -> Result<Vec<[usize; 2]>> {
-    let mut lengths = Vec::new();
-    for direction in directions(first) {
-        let (mut name, mut description) = (-1, -1);
-        // SAFETY: the environment is live, and only lengths are requested.
-        let ret = unsafe {
-            environment.manager().SQLDataSourcesW(
-                environment.raw(),
-                direction,
-                null_mut(),
-                0,
-                &mut name,
-                null_mut(),
-                0,
-                &mut description,
-            )
-        };
-        if ret == SQL_NO_DATA {
-            break;
-        }
-        let (Ok(name), Ok(description)) = (usize::try_from(name), usize::try_from(description)) else {
-            return Err(environment.error("'SQLDataSourcesW' length failed", ret));
-        };
-        lengths.push([name, description]);
-    }
-    Ok(lengths)
-}
-
-/// Reads as many sources as there are lengths. Returns `None` when they do not match.
-fn read_names(
-    environment: &Environment,
-    first: SQLUSMALLINT,
-    kind: &'static str,
-    lengths: &[[usize; 2]],
-) -> Result<Option<Vec<DataSource>>> {
-    let mut sources = Vec::with_capacity(lengths.len());
-    for (direction, [name_length, description_length]) in directions(first).zip(lengths) {
-        let mut name = vec![0; name_length + 1];
-        let mut description = vec![0; description_length + 1];
-        let (mut actual_name, mut actual_description) = (0, 0);
-        // SAFETY: the environment is live, and the buffers have the capacities passed along.
-        let ret = unsafe {
-            environment.manager().SQLDataSourcesW(
-                environment.raw(),
-                direction,
-                name.as_mut_ptr(),
-                name.len() as SQLSMALLINT,
-                &mut actual_name,
-                description.as_mut_ptr(),
-                description.len() as SQLSMALLINT,
-                &mut actual_description,
-            )
-        };
-        if ret == SQL_NO_DATA {
-            return Ok(None);
-        }
-        if !SQL_SUCCEEDED(ret) {
-            return Err(environment.error("'SQLDataSourcesW' failed", ret));
-        }
-        if actual_name as usize != *name_length || actual_description as usize != *description_length {
-            return Ok(None);
-        }
-        sources.push(DataSource {
-            name: narrow(&name[..*name_length]),
-            description: narrow(&description[..*description_length]),
-            kind,
-        });
-    }
-    Ok(Some(sources))
+    let entries = environment.list(List::DataSources, first)?.ok_or_else(|| {
+        Error::invalid_input(format!(
+            "'odbc_list_data_sources' error: unable to read data sources list due to data sources/names/descriptions \
+             size mismatch that can be caused by concurrent modifications of the registered data sources, attempts: \
+             {LISTING_ATTEMPTS}"
+        ))
+    })?;
+    let sources = entries.into_iter().map(|(name, description)| DataSource {
+        name,
+        description,
+        kind,
+    });
+    Ok(sources.collect())
 }

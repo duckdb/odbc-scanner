@@ -13,16 +13,15 @@ use duckdb_neo::{
     value::Value,
     vector::{ReadableNativeElement, Unknown},
 };
-use odbc_defs::*;
+use odbc_defs::{
+    vendor::{SQL_SF_TIMESTAMP_NTZ, SQL_SS_TIME2, SQL_SS_TIME2_STRUCT},
+    *,
+};
 
 use crate::{
     arguments::type_id,
     decimal,
-    odbc::{
-        ParameterBinding, Statement,
-        vendor::{SQL_SF_TIMESTAMP_NTZ, SQL_SS_TIME2, SQL_SS_TIME2_STRUCT},
-        wide::{WideText, narrow},
-    },
+    odbc::{ParameterBinding, Statement, WideText},
     printf::{fixed, general},
     quirks::Quirks,
     temporal::{Date, Time, Timestamp},
@@ -398,7 +397,7 @@ impl ParamValue {
             Self::Null => return format!("NULL failed, expected type: {sql_type}"),
             Self::Text(text) => {
                 let units = text.as_units();
-                let shown = narrow(&units[..units.len().min(SHOWN_TEXT_LENGTH)]);
+                let shown = String::from_utf16_lossy(&units[..units.len().min(SHOWN_TEXT_LENGTH)]);
                 return format!("VARCHAR failed, expected type: {sql_type}, value: '{shown}',");
             }
             Self::Blob(_) => return format!("VARBINARY failed, expected type: {sql_type}',"),

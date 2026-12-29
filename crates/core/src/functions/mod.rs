@@ -7,7 +7,7 @@ pub mod list_drivers;
 pub mod query;
 pub mod session;
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use duckdb_neo::{
     Error, Result,
@@ -17,7 +17,7 @@ use duckdb_neo::{
     vector::{NativeElement, ReadableNativeElement, Unknown},
 };
 
-use crate::arguments::type_id;
+use crate::{arguments::type_id, sync::lock};
 
 /// The category of the functions in `duckdb_functions()`.
 const CATEGORY: &str = "odbc";
@@ -101,10 +101,8 @@ impl<T> Listing<T> {
         capacity: usize,
         read: impl FnOnce() -> Result<Vec<T>>,
     ) -> Result<Vec<T>> {
-        let mut listing = listing
-            .ok_or_else(|| Error::internal("a listing runs without its state"))?
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let listing = listing.ok_or_else(|| Error::internal("a listing runs without its state"))?;
+        let mut listing = lock(listing);
         if let Self::Pending = *listing {
             *listing = Self::Rows(read()?.into_iter());
         }

@@ -36,11 +36,7 @@ impl Number {
     /// Parses a number a driver returned as text. The decimal separator is a dot or a comma; next to a dot, commas
     /// group digits. An exponent is accepted.
     pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim_matches(' ');
-        let (negative, text) = match text.strip_prefix(['-', '+']) {
-            Some(rest) => (text.starts_with('-'), rest),
-            None => (false, text),
-        };
+        let (negative, text) = split_sign(text.trim_matches(' '));
 
         let has_dot = text.contains('.');
         let mut separated = false;
@@ -143,13 +139,18 @@ impl std::fmt::Display for Number {
     }
 }
 
+/// Splits off an optional sign. Returns whether it is a minus.
+fn split_sign(text: &str) -> (bool, &str) {
+    match text.strip_prefix(['-', '+']) {
+        Some(rest) => (text.starts_with('-'), rest),
+        None => (false, text),
+    }
+}
+
 fn parse_exponent(text: &str) -> Option<i64> {
     // A number with a larger exponent fits no DECIMAL.
     const MAX_EXPONENT: i64 = 100_000;
-    let (negative, digits) = match text.strip_prefix(['-', '+']) {
-        Some(rest) => (text.starts_with('-'), rest),
-        None => (false, text),
-    };
+    let (negative, digits) = split_sign(text);
     if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
         return None;
     }

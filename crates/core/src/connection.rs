@@ -3,22 +3,20 @@ use std::{
     ops::Deref,
     ptr::null_mut,
     sync::{
-        Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, Weak,
+        Arc, Condvar, LazyLock, Mutex, PoisonError, Weak,
         atomic::{AtomicI64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use duckdb_neo::{Error, Result, connection::Context, logical_type::LogicalTypeID, value::Value};
-use odbc_defs::*;
+use odbc_defs::{vendor::SQL_COPT_SS_ACCESS_TOKEN, *};
 
 use crate::{
     arguments::type_id,
     dbms::Dbms,
-    odbc::{
-        Diagnostics, DriverManager, Environment, Statement, StatementHandle, vendor::SQL_COPT_SS_ACCESS_TOKEN,
-        wide::WideText,
-    },
+    odbc::{Diagnostics, DriverManager, Environment, Statement, StatementHandle, WideText},
+    sync::lock,
 };
 
 const INFO_CAPACITY: usize = 256;
@@ -94,8 +92,7 @@ impl ConnectionHandle {
 
     fn error(&self, what: impl std::fmt::Display, ret: SQLRETURN) -> Error {
         // SAFETY: the handle is live.
-        let diagnostics = unsafe { Diagnostics::read(self.manager(), SQL_HANDLE_DBC, self.raw) };
-        Error::invalid_input(format!("{what}, return: {ret}, diagnostics: '{diagnostics}'"))
+        unsafe { Diagnostics::read(self.manager(), SQL_HANDLE_DBC, self.raw) }.into_error(what, ret)
     }
 
     /// Passes a token for Microsoft Entra ID to the driver of SQL Server. Returns the buffer that holds it: driver
@@ -337,10 +334,6 @@ fn next_id() -> i64 {
 /// The running statement of each connection, by connection id.
 static RUNNING: Mutex<BTreeMap<i64, Weak<StatementHandle>>> = Mutex::new(BTreeMap::new());
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// Exclusive use of an open connection. Dropping the lease makes the connection available again.
 pub struct Lease {
     id: i64,
@@ -365,6 +358,15 @@ impl Lease {
         Some(Self {
             id,
             connection: Some(connection),
+        })
+    }
+
+    /// Like [`Self::take`], for a function whose error tells that the connection was not found `during` a phase.
+    fn take_for(function: &str, during: &str, id: i64) -> Result<Self> {
+        Self::take(id).ok_or_else(|| {
+            Error::invalid_input(format!(
+                "'{function}' error: ODBC connection not found on {during}, id: {id}"
+            ))
         })
     }
 
@@ -428,6 +430,41 @@ impl Drop for Lease {
     }
 }
 
+/// The lease of a running table function. It closes the connection at the end if the call asks for that.
+pub struct ScanLease {
+    lease: Lease,
+    close_connection: bool,
+}
+
+impl ScanLease {
+    pub fn take(function: &str, id: i64, close_connection: bool) -> Result<Self> {
+        Ok(Self {
+            lease: Lease::take_for(function, "global init", id)?,
+            close_connection,
+        })
+    }
+
+    pub fn closes_connection(&self) -> bool {
+        self.close_connection
+    }
+}
+
+impl Deref for ScanLease {
+    type Target = Lease;
+
+    fn deref(&self) -> &Lease {
+        &self.lease
+    }
+}
+
+impl Drop for ScanLease {
+    fn drop(&mut self) {
+        if self.close_connection {
+            self.lease.connection = None;
+        }
+    }
+}
+
 /// Lets `odbc_cancel_query` find the statement that runs on a connection, until it is dropped.
 pub struct Cancellable {
     connection_id: i64,
@@ -477,11 +514,7 @@ impl ConnectionArgument {
             }
             LogicalTypeID::BigInt => {
                 let id = argument.get()?.unwrap_or_default();
-                let lease = Lease::take(id).ok_or_else(|| {
-                    Error::invalid_input(format!(
-                        "'{function}' error: ODBC connection not found on bind, id: {id}"
-                    ))
-                })?;
+                let lease = Lease::take_for(function, "bind", id)?;
                 Ok(Self { lease, one_off: false })
             }
             id => Err(Error::invalid_input(format!(

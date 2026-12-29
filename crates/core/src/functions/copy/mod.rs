@@ -5,10 +5,7 @@ mod source;
 mod sql;
 mod type_mapping;
 
-use std::{
-    sync::{Mutex, PoisonError},
-    time::Instant,
-};
+use std::{sync::Mutex, time::Instant};
 
 use duckdb_neo::{
     DuckDBType, Error, Result,
@@ -32,10 +29,13 @@ use self::{
 use super::CATEGORY;
 use crate::{
     arguments::{binder_error, constant, optional, positional},
-    connection::{Connection, ConnectionArgument, ConnectionStatement, Lease, TransactionEnd, verify_external_access},
+    connection::{
+        Connection, ConnectionArgument, ConnectionStatement, Lease, ScanLease, TransactionEnd, verify_external_access,
+    },
     odbc::Statement,
     param::{ParamSet, column_params, expected_types},
     quirks::Quirks,
+    sync::lock,
 };
 
 struct Copy;
@@ -87,9 +87,9 @@ struct BoundCopy {
 
 /// One run of the function. It keeps the connection from being used or closed by others.
 struct Scan {
+    // Dropped first, since the statement in it is freed when the lease ends.
     state: Mutex<ScanState>,
-    close_connection: bool,
-    lease: Option<Lease>,
+    lease: ScanLease,
 }
 
 enum ScanState {
@@ -98,18 +98,6 @@ enum ScanState {
     /// Every row is inserted. The transaction still has to be committed.
     Copied(Box<Copier>),
     Finished,
-}
-
-impl Drop for Scan {
-    fn drop(&mut self) {
-        // The statement is freed when the lease ends.
-        *self.state.get_mut().unwrap_or_else(PoisonError::into_inner) = ScanState::Finished;
-        if self.close_connection
-            && let Some(lease) = self.lease.take()
-        {
-            lease.close();
-        }
-    }
 }
 
 impl TableFunctionCallbacks for Copy {
@@ -123,16 +111,9 @@ impl TableFunctionCallbacks for Copy {
 
     fn init_global_state(&self, _context: &Context, input: TableInitGlobalInput<'_, Self>) -> Result<Option<Scan>> {
         let bound = input.bind_data()?;
-        let id = bound.connection_id;
-        let lease = Lease::take(id).ok_or_else(|| {
-            Error::invalid_input(format!(
-                "'odbc_copy' error: ODBC connection not found on global init, id: {id}"
-            ))
-        })?;
         Ok(Some(Scan {
             state: Mutex::new(ScanState::Pending),
-            close_connection: bound.close_connection,
-            lease: Some(lease),
+            lease: ScanLease::take("odbc_copy", bound.connection_id, bound.close_connection)?,
         }))
     }
 
@@ -144,17 +125,17 @@ impl TableFunctionCallbacks for Copy {
         output: &mut DataChunk<'_>,
     ) -> Result<DataSourceResult> {
         let bound = input.bind_data()?;
-        let missing = || Error::internal("odbc_copy runs without its state");
-        let scan = input.global_state()?.ok_or_else(missing)?;
-        let lease = scan.lease.as_ref().ok_or_else(missing)?;
-        let connection = lease.connection();
-        let mut state = scan.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let scan = input
+            .global_state()?
+            .ok_or_else(|| Error::internal("odbc_copy runs without its state"))?;
+        let connection = scan.lease.connection();
+        let mut state = lock(&scan.state);
 
         *state = match std::mem::replace(&mut *state, ScanState::Finished) {
             ScanState::Pending => {
                 let original_autocommit = begin(connection, &bound.options)?;
                 let copy = || {
-                    let mut copier = Box::new(Copier::start(lease, bound, original_autocommit)?);
+                    let mut copier = Box::new(Copier::start(&scan.lease, bound, original_autocommit)?);
                     let progress = copier.copy_chunk(connection, bound)?;
                     Ok((copier, progress))
                 };

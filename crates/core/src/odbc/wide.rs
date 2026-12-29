@@ -1,5 +1,3 @@
-//! Text conversions between DuckDB's UTF-8 and ODBC's UTF-16.
-
 use odbc_defs::SQLWCHAR;
 
 /// UTF-16 text with a terminating NUL.
@@ -30,29 +28,16 @@ impl WideText {
     }
 }
 
-/// Converts to UTF-8, replacing unpaired surrogates by U+FFFD.
-pub fn narrow(units: &[SQLWCHAR]) -> String {
-    String::from_utf16_lossy(units)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn widens_and_narrows_text_outside_the_bmp() {
+    fn widens_text_outside_the_bmp() {
         let wide = WideText::new("a\u{e9}\u{1f986}");
         assert_eq!(wide.as_units(), [0x61, 0xe9, 0xd83e, 0xdd86]);
         assert_eq!(wide.len(), 4);
         assert_eq!(wide.byte_len(), 8);
-        assert_eq!(narrow(wide.as_units()), "a\u{e9}\u{1f986}");
-    }
-
-    #[test]
-    fn replaces_unpaired_surrogates() {
-        assert_eq!(narrow(&[0xd83e, 0x61]), "\u{fffd}a");
-        assert_eq!(narrow(&[0x61, 0xdd86]), "a\u{fffd}");
-        assert_eq!(narrow(&[0x61, 0xd83e]), "a\u{fffd}");
     }
 
     #[test]

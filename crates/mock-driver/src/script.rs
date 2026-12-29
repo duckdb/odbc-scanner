@@ -216,6 +216,33 @@ impl Diagnostic {
     }
 }
 
+macro_rules! diagnostics {
+    ($($name:ident: $state:literal $message:literal,)+) => {
+        /// What more than one function reports.
+        impl Diagnostic {
+            $(pub fn $name() -> Self {
+                Self::new($state, concat!("[Mock] ", $message))
+            })+
+        }
+    };
+}
+
+diagnostics! {
+    function_sequence: "HY010" "Function sequence error",
+    invalid_cursor: "24000" "Invalid cursor state",
+    invalid_index: "07009" "Invalid descriptor index",
+    invalid_length: "HY090" "Invalid string or buffer length",
+    invalid_c_type: "HY003" "Program type out of range",
+    null_pointer: "HY009" "Invalid use of null pointer",
+    unknown_field: "HY091" "Invalid descriptor field identifier",
+    unknown_attribute: "HY092" "Invalid attribute/option identifier",
+    invalid_attribute_value: "HY024" "Invalid attribute value",
+    truncated_text: "01004" "String data, right truncated",
+    truncated_fraction: "01S07" "Fractional truncation",
+    out_of_range: "22003" "Numeric value out of range",
+    invalid_text: "22018" "Invalid character value for cast specification",
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Effect {
     Fail(Vec<Diagnostic>),

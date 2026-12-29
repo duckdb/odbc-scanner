@@ -3,31 +3,31 @@
 //! ODBC delivers rows, DuckDB takes columns: a [`ColumnFetcher`] collects the values of its column for a chunk and then
 //! writes them at once.
 
-mod bytes;
 mod decimal;
 mod fixed;
-mod text;
+mod long;
 
 use duckdb_neo::{
-    Error, Result,
+    Result,
     types::{DateValue, TimeValue, TimestampNsValue, TimestampTzValue, TimestampValue, UuidValueRaw},
-    vector::{Unknown, Vector},
+    vector::{Unknown, Vector, WritableNativeElement},
 };
-use odbc_defs::*;
+use odbc_defs::{
+    vendor::{SQL_SS_TIME2, SQL_SS_TIME2_STRUCT, SQL_SS_TIMESTAMPOFFSET_STRUCT},
+    *,
+};
 
-use self::{bytes::BlobFetcher, decimal::DecimalFetcher, fixed::FixedFetcher, text::TextFetcher};
+use self::{
+    decimal::DecimalFetcher,
+    fixed::FixedFetcher,
+    long::{BlobFetcher, TextFetcher},
+};
 use crate::{
     column::{Column, ColumnKind},
-    odbc::{
-        Statement,
-        vendor::{SQL_SS_TIME2, SQL_SS_TIME2_STRUCT, SQL_SS_TIMESTAMPOFFSET_STRUCT},
-    },
+    odbc::{DataPart, Statement},
     quirks::Quirks,
     temporal::{Date, Time, Timestamp},
 };
-
-/// SQLSTATE of "String data, right truncated": the driver has more of the value.
-const TRUNCATED: &str = "01004";
 
 /// The statement a column is fetched from.
 #[derive(Clone, Copy)]
@@ -35,6 +35,14 @@ pub struct Source<'a> {
     pub statement: &'a Statement,
     pub query: &'a str,
     pub quirks: &'a Quirks,
+}
+
+impl Source<'_> {
+    /// Whether the driver has more of the value than it returned.
+    fn is_truncated(self, part: DataPart) -> bool {
+        const TRUNCATED: &str = "01004";
+        part.with_info && self.statement.diagnostics().state == TRUNCATED
+    }
 }
 
 /// Fetches one column.
@@ -165,43 +173,18 @@ fn time_of_day(hour: SQLUSMALLINT, minute: SQLUSMALLINT, second: SQLUSMALLINT, n
     }
 }
 
-/// Values of variable size, stored one after another.
-struct Values<B> {
-    buffer: B,
-    /// The end of each value in the buffer, or `None` for NULL.
-    ends: Vec<Option<usize>>,
-}
-
-impl<B: Default> Values<B> {
-    fn new() -> Self {
-        Self {
-            buffer: B::default(),
-            ends: Vec::new(),
-        }
+/// Writes a value of fixed size into each row of `vector`.
+fn write_values<T: WritableNativeElement<Write = T>>(
+    vector: Vector<'_, Unknown>,
+    values: impl ExactSizeIterator<Item = Option<T>>,
+) -> Result<()> {
+    let mut vector = vector.cast::<T>()?;
+    vector.set_size(values.len())?;
+    let mut writer = vector.writer()?;
+    for (row, value) in values.enumerate() {
+        writer.set_option(row, value.as_ref())?;
     }
-
-    /// The range of each value.
-    fn ranges(&self) -> impl Iterator<Item = Option<std::ops::Range<usize>>> {
-        self.ends
-            .iter()
-            .scan(0, |start, end| Some(end.map(|end| std::mem::replace(start, end)..end)))
-    }
-}
-
-/// Gives a buffer a size that depends on what a driver reported, which can be anything.
-fn try_resize<T: Clone + Default>(buffer: &mut Vec<T>, len: usize) -> Result<()> {
-    buffer
-        .try_reserve_exact(len.saturating_sub(buffer.len()))
-        .map_err(|error| Error::invalid_input(format!("Cannot fetch a value of {len} characters or bytes: {error}")))?;
-    buffer.resize(len, T::default());
     Ok(())
-}
-
-/// The error for a length that a driver cannot mean.
-fn invalid_length(type_name: &str, length: SQLLEN, index: SQLUSMALLINT, query: &str) -> Error {
-    Error::invalid_input(format!(
-        "'SQLGetData' for {type_name} returned invalid length: {length}, column index: {index}, query: '{query}'"
-    ))
 }
 
 #[cfg(test)]

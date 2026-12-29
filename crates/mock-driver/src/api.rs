@@ -10,16 +10,15 @@
     reason = "the module documentation states the common contract"
 )]
 
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::Arc;
 
-use odbc_defs::*;
+use odbc_defs::{vendor::SQL_COPT_SS_ACCESS_TOKEN, *};
 
 use crate::{
     buffer::{read_text, write_optional, write_text},
     connection::{AttributeValue, Connection, Environment, Info},
     descriptor::Descriptor,
-    handle::{Completion, Failure, OdbcHandle, Outcome, guard, lock, with_handle},
-    names::SQL_COPT_SS_ACCESS_TOKEN,
+    handle::{Completion, Failure, OdbcHandle, Outcome, guard, with_handle},
     script::Diagnostic,
     statement::{BoundParameter, ColumnAttribute, Statement, Target},
 };
@@ -28,7 +27,7 @@ use crate::{
 fn with_truncation(completion: Completion, truncated: bool) -> Completion {
     match completion {
         Completion::Success(mut warnings) if truncated => {
-            warnings.push(Diagnostic::new("01004", "[Mock] String data, right truncated"));
+            warnings.push(Diagnostic::truncated_text());
             Completion::Success(warnings)
         }
         other => other,
@@ -76,7 +75,7 @@ pub unsafe extern "system" fn SQLFreeHandle(handle_type: SQLSMALLINT, handle: SQ
     unsafe fn retire<T: OdbcHandle>(handle: SQLHANDLE) -> Option<*mut T> {
         // SAFETY: the handle is valid by the ODBC contract.
         let object = unsafe { T::from_handle(handle) }?;
-        object.tag().store(0, Ordering::Relaxed);
+        object.header().retire();
         Some(handle.cast())
     }
     // SAFETY: each pointer was made by `SQLAllocHandle` in the same way and is not used again.
@@ -155,11 +154,12 @@ const MAX_TOKEN_SIZE: u32 = 65_536;
 
 /// Reads the length in bytes and the UTF-16 text of SQL Server's `ACCESSTOKEN` struct.
 unsafe fn read_access_token(value: SQLPOINTER) -> Result<String, Diagnostic> {
-    let null = || Diagnostic::new("HY009", "[Mock] Invalid use of null pointer");
     // SAFETY: the application passes a pointer to the struct.
-    let size = unsafe { value.cast::<u32>().as_ref() }.copied().ok_or_else(null)?;
+    let size = unsafe { value.cast::<u32>().as_ref() }
+        .copied()
+        .ok_or_else(Diagnostic::null_pointer)?;
     if size > MAX_TOKEN_SIZE {
-        return Err(Diagnostic::new("HY024", "[Mock] Invalid attribute value"));
+        return Err(Diagnostic::invalid_attribute_value());
     }
     let units = SQLINTEGER::try_from(size / 2).unwrap_or(0);
     // SAFETY: the text follows the length.
@@ -484,8 +484,7 @@ unsafe fn set_descriptor_field(
     value: SQLPOINTER,
 ) -> SQLRETURN {
     let set = |descriptor: &Descriptor| -> Outcome {
-        let record =
-            SQLUSMALLINT::try_from(record).map_err(|_| Diagnostic::new("07009", "[Mock] Invalid descriptor index"))?;
+        let record = SQLUSMALLINT::try_from(record).map_err(|_| Diagnostic::invalid_index())?;
         // The application passes a small number in the pointer, of which only these bits count.
         let value = value.addr() as u16;
         descriptor.set_field(record, field, value.cast_signed())
@@ -527,17 +526,16 @@ unsafe fn diagnostic(
     let record = usize::try_from(record).ok().and_then(|record| record.checked_sub(1));
     let index = record.ok_or(SQL_ERROR)?;
     // SAFETY: the callers pass on the handle they got.
-    let diagnostics = unsafe {
+    let header = unsafe {
         match handle_type {
-            SQL_HANDLE_ENV => Environment::from_handle(handle).map(OdbcHandle::diagnostics),
-            SQL_HANDLE_DBC => Connection::from_handle(handle).map(OdbcHandle::diagnostics),
-            SQL_HANDLE_STMT => Statement::from_handle(handle).map(OdbcHandle::diagnostics),
-            SQL_HANDLE_DESC => Descriptor::from_handle(handle).map(OdbcHandle::diagnostics),
+            SQL_HANDLE_ENV => Environment::from_handle(handle).map(OdbcHandle::header),
+            SQL_HANDLE_DBC => Connection::from_handle(handle).map(OdbcHandle::header),
+            SQL_HANDLE_STMT => Statement::from_handle(handle).map(OdbcHandle::header),
+            SQL_HANDLE_DESC => Descriptor::from_handle(handle).map(OdbcHandle::header),
             _ => return Err(SQL_ERROR),
         }
     };
-    let diagnostics = lock(diagnostics.ok_or(SQL_INVALID_HANDLE)?);
-    diagnostics.get(index).cloned().ok_or(SQL_NO_DATA)
+    header.ok_or(SQL_INVALID_HANDLE)?.diagnostic(index).ok_or(SQL_NO_DATA)
 }
 
 #[unsafe(no_mangle)]

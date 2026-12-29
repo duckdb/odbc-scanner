@@ -2,12 +2,12 @@
 
 use std::fmt::Write as _;
 
-use odbc_defs::*;
-
-use crate::{
-    names::{SQL_SS_TIME2, SQL_SS_TIMESTAMPOFFSET, c_type_name},
-    script::Diagnostic,
+use odbc_defs::{
+    vendor::{SQL_SS_TIME2, SQL_SS_TIMESTAMPOFFSET},
+    *,
 };
+
+use crate::{names::c_type_name, script::Diagnostic};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Date {
@@ -265,17 +265,22 @@ pub struct Encoded {
 }
 
 impl Encoded {
-    fn fixed(bytes: impl Into<Vec<u8>>) -> Self {
+    pub const fn new(bytes: Vec<u8>, layout: Layout) -> Self {
         Self {
-            bytes: bytes.into(),
-            layout: Layout::Fixed,
+            bytes,
+            layout,
             warning: None,
         }
     }
 
-    fn warning_if(self, condition: bool, state: &str, message: &str) -> Self {
+    fn fixed(bytes: impl Into<Vec<u8>>) -> Self {
+        Self::new(bytes.into(), Layout::Fixed)
+    }
+
+    /// Adds the warning for a value that lost digits, or its time.
+    fn truncated_if(self, truncated: bool) -> Self {
         Self {
-            warning: condition.then(|| Diagnostic::new(state, message)),
+            warning: truncated.then(Diagnostic::truncated_fraction),
             ..self
         }
     }
@@ -308,14 +313,6 @@ pub fn default_c_type(sql_type: SQLSMALLINT) -> SQLSMALLINT {
         SQL_GUID => SQL_C_GUID,
         _ => SQL_C_CHAR,
     }
-}
-
-fn out_of_range() -> Diagnostic {
-    Diagnostic::new("22003", "[Mock] Numeric value out of range")
-}
-
-fn invalid_text() -> Diagnostic {
-    Diagnostic::new("22018", "[Mock] Invalid character value for cast specification")
 }
 
 fn date_bytes(date: Date) -> Vec<u8> {
@@ -365,49 +362,41 @@ impl Value {
             )
         };
         let encoded = match conversion.c_type {
-            SQL_C_CHAR => Encoded {
-                bytes: self.text().unwrap_or_default().into_bytes(),
-                layout: Layout::Characters(1),
-                warning: None,
-            },
+            SQL_C_CHAR => Encoded::new(self.text().unwrap_or_default().into_bytes(), Layout::Characters(1)),
             SQL_C_WCHAR => {
                 let units = match self {
                     Self::Wide(units) => units.clone(),
                     _ => self.text().unwrap_or_default().encode_utf16().collect(),
                 };
-                Encoded {
-                    bytes: units.into_iter().flat_map(u16::to_ne_bytes).collect(),
-                    layout: Layout::Characters(2),
-                    warning: None,
-                }
+                let bytes = units.into_iter().flat_map(u16::to_ne_bytes).collect();
+                Encoded::new(bytes, Layout::Characters(2))
             }
-            SQL_C_BINARY => Encoded {
-                bytes: self.encode_binary(conversion.sql_type).ok_or_else(unsupported)?,
-                layout: Layout::Bytes,
-                warning: None,
-            },
+            SQL_C_BINARY => {
+                let bytes = self.encode_binary(conversion.sql_type).ok_or_else(unsupported)?;
+                Encoded::new(bytes, Layout::Bytes)
+            }
             SQL_C_NUMERIC => self.encode_numeric(conversion.numeric)?,
             SQL_C_FLOAT => {
                 let number = self.float()?;
                 let single = number as f32;
                 if single.is_infinite() && number.is_finite() {
-                    return Err(out_of_range());
+                    return Err(Diagnostic::out_of_range());
                 }
                 Encoded::fixed(single.to_ne_bytes())
             }
             SQL_C_DOUBLE => Encoded::fixed(self.float()?.to_ne_bytes()),
             SQL_C_TYPE_DATE => match self {
                 Self::Date(date) => Encoded::fixed(date_bytes(*date)),
-                Self::Timestamp(date, time) | Self::TimestampOffset(date, time, _) => Encoded::fixed(date_bytes(*date))
-                    .warning_if(*time != Time::default(), "01S07", "[Mock] Fractional truncation"),
-                Self::Text(text) => Encoded::fixed(date_bytes(parse_date(text).ok_or_else(invalid_text)?)),
+                Self::Timestamp(date, time) | Self::TimestampOffset(date, time, _) => {
+                    Encoded::fixed(date_bytes(*date)).truncated_if(*time != Time::default())
+                }
+                Self::Text(text) => Encoded::fixed(date_bytes(parse_date(text).ok_or_else(Diagnostic::invalid_text)?)),
                 _ => return Err(unsupported()),
             },
             SQL_C_TYPE_TIME => match self {
-                Self::Time(time) | Self::Timestamp(_, time) | Self::TimestampOffset(_, time, _) => Encoded::fixed(
-                    clock_bytes(*time),
-                )
-                .warning_if(time.nanos != 0, "01S07", "[Mock] Fractional truncation"),
+                Self::Time(time) | Self::Timestamp(_, time) | Self::TimestampOffset(_, time, _) => {
+                    Encoded::fixed(clock_bytes(*time)).truncated_if(time.nanos != 0)
+                }
                 _ => return Err(unsupported()),
             },
             SQL_C_TYPE_TIMESTAMP => match self {
@@ -445,7 +434,10 @@ impl Value {
     }
 
     fn decimal(&self) -> Result<Decimal, Diagnostic> {
-        self.text().as_deref().and_then(Decimal::parse).ok_or_else(invalid_text)
+        self.text()
+            .as_deref()
+            .and_then(Decimal::parse)
+            .ok_or_else(Diagnostic::invalid_text)
     }
 
     fn float(&self) -> Result<f64, Diagnostic> {
@@ -453,7 +445,7 @@ impl Value {
             .unwrap_or_default()
             .trim()
             .parse()
-            .map_err(|_| invalid_text())
+            .map_err(|_| Diagnostic::invalid_text())
     }
 
     fn encode_numeric(&self, requested: Option<(u8, i8)>) -> Result<Encoded, Diagnostic> {
@@ -463,16 +455,19 @@ impl Value {
         let decimal = self.decimal()?;
         let (precision, scale) = match requested {
             Some(requested) => requested,
-            None => (38, i8::try_from(decimal.scale.max(0)).map_err(|_| out_of_range())?),
+            None => (
+                38,
+                i8::try_from(decimal.scale.max(0)).map_err(|_| Diagnostic::out_of_range())?,
+            ),
         };
-        let (unscaled, truncated) = decimal.rescale(scale.into()).ok_or_else(out_of_range)?;
+        let (unscaled, truncated) = decimal.rescale(scale.into()).ok_or_else(Diagnostic::out_of_range)?;
         let numeric = SQL_NUMERIC_STRUCT {
             precision,
             scale,
             sign: u8::from(!decimal.negative),
             val: unscaled.to_le_bytes(),
         };
-        Ok(Encoded::fixed(numeric_bytes(&numeric)).warning_if(truncated, "01S07", "[Mock] Fractional truncation"))
+        Ok(Encoded::fixed(numeric_bytes(&numeric)).truncated_if(truncated))
     }
 
     /// Converts to an integer or bit type, `None` when the C type is none.
@@ -493,15 +488,11 @@ impl Value {
             _ => return Ok(None),
         };
         let decimal = self.decimal()?;
-        let (unscaled, truncated) = decimal.rescale(0).ok_or_else(out_of_range)?;
-        let magnitude = i128::try_from(unscaled).map_err(|_| out_of_range())?;
+        let (unscaled, truncated) = decimal.rescale(0).ok_or_else(Diagnostic::out_of_range)?;
+        let magnitude = i128::try_from(unscaled).map_err(|_| Diagnostic::out_of_range())?;
         let number = if decimal.negative { -magnitude } else { magnitude };
-        let encoded = Encoded::fixed(convert(number).ok_or_else(out_of_range)?);
-        Ok(Some(encoded.warning_if(
-            truncated,
-            "01S07",
-            "[Mock] Fractional truncation",
-        )))
+        let encoded = Encoded::fixed(convert(number).ok_or_else(Diagnostic::out_of_range)?);
+        Ok(Some(encoded.truncated_if(truncated)))
     }
 }
 

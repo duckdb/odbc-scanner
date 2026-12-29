@@ -45,10 +45,9 @@ impl Environment {
     }
 
     /// An error for a call on this environment that returned `ret`.
-    pub fn error(&self, what: &str, ret: SQLRETURN) -> Error {
+    pub(super) fn error(&self, what: impl std::fmt::Display, ret: SQLRETURN) -> Error {
         // SAFETY: the handle is live.
-        let diagnostics = unsafe { Diagnostics::read(self.manager, SQL_HANDLE_ENV, self.handle) };
-        Error::invalid_input(format!("{what}, return: {ret}, diagnostics: '{diagnostics}'"))
+        unsafe { Diagnostics::read(self.manager, SQL_HANDLE_ENV, self.handle) }.into_error(what, ret)
     }
 }
 

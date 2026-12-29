@@ -1,8 +1,9 @@
 use std::fmt;
 
+use duckdb_neo::Error;
 use odbc_defs::*;
 
-use super::{DriverManager, wide::narrow};
+use super::DriverManager;
 
 const STATE_LENGTH: usize = 5;
 const MESSAGE_CAPACITY: usize = 4096;
@@ -50,9 +51,11 @@ impl Diagnostics {
             }
             // A longer message was cut to the buffer, which ends with a NUL then.
             let length = usize::try_from(length).unwrap_or(0).min(MESSAGE_CAPACITY - 1);
-            diagnostics.state = narrow(&state[..STATE_LENGTH]);
+            diagnostics.state = String::from_utf16_lossy(&state[..STATE_LENGTH]);
             diagnostics.native_error = native_error;
-            diagnostics.message.push_str(&narrow(&message[..length]));
+            diagnostics
+                .message
+                .push_str(&String::from_utf16_lossy(&message[..length]));
         }
 
         if diagnostics.state.is_empty() {
@@ -63,6 +66,11 @@ impl Diagnostics {
             };
         }
         diagnostics
+    }
+
+    /// The error for a call that returned `ret`.
+    pub fn into_error(self, what: impl fmt::Display, ret: SQLRETURN) -> Error {
+        Error::invalid_input(format!("{what}, return: {ret}, diagnostics: '{self}'"))
     }
 }
 

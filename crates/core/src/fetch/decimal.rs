@@ -1,11 +1,11 @@
 use duckdb_neo::{
     Error, Result,
     types::{DecimalSignature, HugeDecimal, LongDecimal, ShortDecimal, WordDecimal},
-    vector::{Unknown, Vector, WritableNativeElement},
+    vector::{Unknown, Vector},
 };
 use odbc_defs::*;
 
-use super::{ColumnFetcher, Place, Source, fixed::Bound};
+use super::{ColumnFetcher, Place, Source, fixed::Bound, write_values};
 use crate::{
     column::OdbcType,
     decimal::{Misfit, Number},
@@ -193,20 +193,6 @@ impl DecimalFetcher {
             source.query
         ))
     }
-
-    fn write_as<T: WritableNativeElement<Write = T>>(
-        &mut self,
-        vector: Vector<'_, Unknown>,
-        convert: impl Fn(i128) -> T,
-    ) -> Result<()> {
-        let mut vector = vector.cast::<T>()?;
-        vector.set_size(self.rows.len())?;
-        let mut writer = vector.writer()?;
-        for (row, value) in self.rows.drain(..).enumerate() {
-            writer.set_option(row, value.map(&convert).as_ref())?;
-        }
-        Ok(())
-    }
 }
 
 /// String data right truncated, fractional truncation, numeric value out of range.
@@ -266,12 +252,16 @@ impl ColumnFetcher for DecimalFetcher {
     }
 
     fn write(&mut self, vector: Vector<'_, Unknown>) -> Result<()> {
+        let values = self.rows.drain(..);
         // The values were checked to fit the precision, which decides about the storage.
         match self.signature.width {
-            ..=4 => self.write_as(vector, |value| ShortDecimal(value as i16)),
-            5..=9 => self.write_as(vector, |value| WordDecimal(value as i32)),
-            10..=18 => self.write_as(vector, |value| LongDecimal(value as i64)),
-            _ => self.write_as(vector, HugeDecimal),
+            ..=4 => write_values(
+                vector,
+                values.map(|value| value.map(|value| ShortDecimal(value as i16))),
+            ),
+            5..=9 => write_values(vector, values.map(|value| value.map(|value| WordDecimal(value as i32)))),
+            10..=18 => write_values(vector, values.map(|value| value.map(|value| LongDecimal(value as i64)))),
+            _ => write_values(vector, values.map(|value| value.map(HugeDecimal))),
         }
     }
 }

@@ -1,6 +1,6 @@
 //! `odbc_query`: runs a query on a data source and returns its rows.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use duckdb_neo::{
     DuckDBType, Error, Result,
@@ -19,10 +19,11 @@ use super::CATEGORY;
 use crate::{
     arguments::{binder_error, constant, named, named_any, optional, optional_any, positional},
     column::{Column, check_same},
-    connection::{Cancellable, ConnectionArgument, ConnectionStatement, Lease, verify_external_access},
+    connection::{Cancellable, ConnectionArgument, ConnectionStatement, ScanLease, verify_external_access},
     fetch::{ColumnFetcher, Source, column_fetcher},
     param::{ParamSet, expected_types},
     quirks::Quirks,
+    sync::lock,
 };
 
 struct Query;
@@ -67,10 +68,10 @@ struct Execution {
 /// One run of the query. It keeps the connection from being used or closed by others.
 struct Scan {
     state: Mutex<ScanState>,
-    close_connection: bool,
     execution: Arc<Mutex<Execution>>,
-    lease: Option<Lease>,
-    cancellable: Option<Cancellable>,
+    // Dropped before the connection is closed.
+    _cancellable: Option<Cancellable>,
+    lease: ScanLease,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,18 +83,10 @@ enum ScanState {
 
 impl Drop for Scan {
     fn drop(&mut self) {
-        self.cancellable = None;
-        if self.close_connection {
+        if self.lease.closes_connection() {
             lock(&self.execution).statement = None;
-            if let Some(lease) = self.lease.take() {
-                lease.close();
-            }
         }
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl TableFunctionCallbacks for Query {
@@ -108,22 +101,16 @@ impl TableFunctionCallbacks for Query {
     fn init_global_state(&self, _context: &Context, input: TableInitGlobalInput<'_, Self>) -> Result<Option<Scan>> {
         let bound = input.bind_data()?;
         let id = bound.connection_id;
-        let not_found = || {
-            Error::invalid_input(format!(
-                "'odbc_query' error: ODBC connection not found on global init, id: {id}"
-            ))
-        };
-        let lease = Lease::take(id).ok_or_else(not_found)?;
+        let lease = ScanLease::take("odbc_query", id, bound.close_connection)?;
         let cancellable = lock(&bound.execution)
             .statement
             .as_ref()
             .map(|statement| Cancellable::new(id, statement));
         Ok(Some(Scan {
             state: Mutex::new(ScanState::Pending),
-            close_connection: bound.close_connection,
             execution: Arc::clone(&bound.execution),
-            lease: Some(lease),
-            cancellable,
+            _cancellable: cancellable,
+            lease,
         }))
     }
 

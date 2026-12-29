@@ -42,17 +42,42 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What every object behind an ODBC handle starts with.
+#[repr(C)]
+pub struct Header {
+    /// Tells the type of the object, 0 once it is freed.
+    tag: AtomicU32,
+    diagnostics: Mutex<Vec<Diagnostic>>,
+}
+
+impl Header {
+    pub fn new<T: OdbcHandle>() -> Self {
+        Self {
+            tag: AtomicU32::new(T::TAG),
+            diagnostics: Mutex::default(),
+        }
+    }
+
+    /// Makes the handle invalid.
+    pub fn retire(&self) {
+        self.tag.store(0, Ordering::Relaxed);
+    }
+
+    /// The record of the last call, counted from 0.
+    pub fn diagnostic(&self, index: usize) -> Option<Diagnostic> {
+        lock(&self.diagnostics).get(index).cloned()
+    }
+}
+
 /// An object behind an ODBC handle.
 ///
 /// # Safety
 ///
-/// The type must be `repr(C)` with the `AtomicU32` that `tag` returns as its first field.
+/// The type must be `repr(C)` with the `Header` that `header` returns as its first field.
 pub unsafe trait OdbcHandle {
     const TAG: u32;
 
-    fn tag(&self) -> &AtomicU32;
-
-    fn diagnostics(&self) -> &Mutex<Vec<Diagnostic>>;
+    fn header(&self) -> &Header;
 
     /// Finds the object, `None` for a handle of another type.
     ///
@@ -72,10 +97,6 @@ pub unsafe trait OdbcHandle {
         unsafe { handle.cast::<Self>().as_ref() }
     }
 
-    fn set_diagnostics(&self, diagnostics: Vec<Diagnostic>) {
-        *lock(self.diagnostics()) = diagnostics;
-    }
-
     /// Keeps the diagnostics for `SQLGetDiagRec` and tells the return code.
     fn finish(&self, outcome: Outcome) -> SQLRETURN {
         let (code, diagnostics) = match outcome {
@@ -84,7 +105,7 @@ pub unsafe trait OdbcHandle {
             Ok(Completion::NoData) => (SQL_NO_DATA, Vec::new()),
             Err(Failure(diagnostics)) => (SQL_ERROR, diagnostics),
         };
-        self.set_diagnostics(diagnostics);
+        *lock(&self.header().diagnostics) = diagnostics;
         code
     }
 }

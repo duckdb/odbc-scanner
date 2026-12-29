@@ -2,18 +2,18 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, atomic::AtomicU32},
+    sync::{Arc, Mutex},
 };
 
-use odbc_defs::*;
+use odbc_defs::{
+    vendor::{SQL_COPT_SS_ACCESS_TOKEN, SQL_COPT_SS_TXN_ISOLATION},
+    *,
+};
 
 use crate::{
-    handle::{Completion, Failure, OdbcHandle, Outcome, lock},
+    handle::{Completion, Failure, Header, OdbcHandle, Outcome, lock},
     journal::Journal,
-    names::{
-        SQL_COPT_SS_ACCESS_TOKEN, SQL_COPT_SS_TXN_ISOLATION, completion_name, connection_attribute_name,
-        is_connection_attribute,
-    },
+    names::{completion_name, connection_attribute_name, is_connection_attribute},
     script::{Behaviour, Call, Diagnostic, Effect, Function, Rule, Target, parse_behaviour},
 };
 
@@ -22,36 +22,29 @@ const REJECTED_TOKEN: &str = "rejected";
 
 #[repr(C)]
 pub struct Environment {
-    tag: AtomicU32,
-    diagnostics: Mutex<Vec<Diagnostic>>,
+    header: Header,
 }
 
 impl Environment {
     pub fn new() -> Self {
         Self {
-            tag: AtomicU32::new(Self::TAG),
-            diagnostics: Mutex::default(),
+            header: Header::new::<Self>(),
         }
     }
 }
 
-// SAFETY: the tag is the first field of a `repr(C)` struct.
+// SAFETY: the header is the first field of a `repr(C)` struct.
 unsafe impl OdbcHandle for Environment {
     const TAG: u32 = 0x4d4f_4b01;
 
-    fn tag(&self) -> &AtomicU32 {
-        &self.tag
-    }
-
-    fn diagnostics(&self) -> &Mutex<Vec<Diagnostic>> {
-        &self.diagnostics
+    fn header(&self) -> &Header {
+        &self.header
     }
 }
 
 #[repr(C)]
 pub struct Connection {
-    tag: AtomicU32,
-    diagnostics: Mutex<Vec<Diagnostic>>,
+    header: Header,
     state: Mutex<State>,
     pub journal: Journal,
 }
@@ -65,16 +58,12 @@ struct State {
     definitions: Vec<(String, Behaviour)>,
 }
 
-// SAFETY: the tag is the first field of a `repr(C)` struct.
+// SAFETY: the header is the first field of a `repr(C)` struct.
 unsafe impl OdbcHandle for Connection {
     const TAG: u32 = 0x4d4f_4b02;
 
-    fn tag(&self) -> &AtomicU32 {
-        &self.tag
-    }
-
-    fn diagnostics(&self) -> &Mutex<Vec<Diagnostic>> {
-        &self.diagnostics
+    fn header(&self) -> &Header {
+        &self.header
     }
 }
 
@@ -140,8 +129,7 @@ pub enum AttributeValue {
 impl Connection {
     pub fn new() -> Self {
         Self {
-            tag: AtomicU32::new(Self::TAG),
-            diagnostics: Mutex::default(),
+            header: Header::new::<Self>(),
             state: Mutex::new(State {
                 dbms_name: "Mock".to_owned(),
                 driver_name: "libodbc_mock_driver.so".to_owned(),
@@ -218,7 +206,7 @@ impl Connection {
         );
         let completion = self.check(&Call::new(Function::SetConnectAttr).argument(attribute))?;
         if !is_connection_attribute(attribute) {
-            return Err(Diagnostic::new("HY092", "[Mock] Invalid attribute/option identifier").into());
+            return Err(Diagnostic::unknown_attribute().into());
         }
         match value {
             AttributeValue::AccessToken(token) if token == REJECTED_TOKEN => {
@@ -233,7 +221,7 @@ impl Connection {
                     _ => true,
                 };
                 if !allowed {
-                    return Err(Diagnostic::new("HY024", "[Mock] Invalid attribute value").into());
+                    return Err(Diagnostic::invalid_attribute_value().into());
                 }
                 lock(&self.state).attributes.insert(attribute, *number);
                 Ok(completion)
@@ -244,7 +232,7 @@ impl Connection {
     pub fn attribute(&self, attribute: SQLINTEGER) -> Result<(SQLULEN, Completion), Failure> {
         let completion = self.check(&Call::new(Function::GetConnectAttr).argument(attribute))?;
         if !is_connection_attribute(attribute) || attribute == SQL_COPT_SS_ACCESS_TOKEN {
-            return Err(Diagnostic::new("HY092", "[Mock] Invalid attribute/option identifier").into());
+            return Err(Diagnostic::unknown_attribute().into());
         }
         let value = lock(&self.state).attributes.get(&attribute).copied().unwrap_or(0);
         Ok((value, completion))
