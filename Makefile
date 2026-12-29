@@ -1,4 +1,4 @@
-.PHONY: all configure debug release test test_debug test_release unittest format-fix format-check clippy clean clean_all
+.PHONY: all configure debug release mock_driver test test_debug test_release format-fix format-check clippy clean clean_all
 
 PROJ_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
@@ -9,19 +9,11 @@ EXTENSION_NAME=odbc_scanner
 USE_UNSTABLE_C_API=1
 CAPI_VERSION=2
 
-# The DuckDB build duckdb-neo pins in libduckdb-sys/.duckdb-release, built from commit 19ccf2504f. The SQL tests run
-# against the build in DUCKDB_BUILD_DIR of the checkout in DUCKDB_SOURCE_DIR, which must report this version.
+# The DuckDB build duckdb-neo pins in libduckdb-sys/.duckdb-release, built from commit 19ccf2504f.
 TARGET_DUCKDB_VERSION=v2.1.0-alpha62611
-# A checkout inside the project, as the CI tools make, takes precedence over one next to it
-ifneq ($(wildcard $(PROJ_DIR)duckdb/src/include/duckdb_v2.h),)
-	DUCKDB_SOURCE_DIR?=$(PROJ_DIR)duckdb
-else
-	DUCKDB_SOURCE_DIR?=$(abspath $(PROJ_DIR)../duckdb)
-endif
-DUCKDB_BUILD_DIR?=$(DUCKDB_SOURCE_DIR)/build/reldebug
 
-# No Python wheel matches TARGET_DUCKDB_VERSION, so the wheel only serves the configure helpers, and the SQL tests use
-# DuckDB's own test runner instead of the Python one.
+# No Python wheel matches TARGET_DUCKDB_VERSION, so the wheel only serves the configure helpers, and `cargo test` runs
+# the SQL tests.
 DUCKDB_TEST_VERSION=main
 
 all: configure debug
@@ -36,6 +28,23 @@ configure: venv platform extension_version
 
 debug: build_extension_library_debug build_extension_with_metadata_debug
 release: build_extension_library_release build_extension_with_metadata_release
+
+# The driver that imitates other databases in the tests. ODBC_CONN_STRING adds the tests for a real one.
+MOCK_DRIVER=$(PROJ_DIR)target/debug/$(subst $(EXTENSION_NAME),odbc_mock_driver,$(EXTENSION_LIB_FILENAME))
+
+mock_driver:
+	cargo build --package odbc_mock_driver
+
+test: test_debug
+ifeq ($(SKIP_TESTS),1)
+test_debug test_release: tests_skipped
+else
+# Test the built extension file. Plain `cargo test -p odbc_scanner_core` registers the functions in process.
+test_debug: mock_driver
+	ODBC_SCANNER_EXTENSION=$(PROJ_DIR)build/debug/$(EXTENSION_FILENAME) ODBC_MOCK_DRIVER=$(MOCK_DRIVER) cargo test --package odbc_scanner_core
+test_release: mock_driver
+	ODBC_SCANNER_EXTENSION=$(PROJ_DIR)build/release/$(EXTENSION_FILENAME) ODBC_MOCK_DRIVER=$(MOCK_DRIVER) cargo test --package odbc_scanner_core
+endif
 
 clippy:
 	cargo clippy --workspace --all-targets --locked -- -D warnings

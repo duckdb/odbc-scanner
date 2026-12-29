@@ -14,12 +14,13 @@ concurrency:
 jobs:
   duckdb-build:
     name: Build extension binaries
-    uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
+    uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@c286b12cee2aa16b714e76d0b46e530fcdb6dc05
     with:
       extension_name: odbc_scanner
-      duckdb_version: v2.0.1
-      ci_tools_version: v2.0-cyanoptera
-      extra_toolchains: python3;unixodbc;
+      # The DuckDB commit of TARGET_DUCKDB_VERSION in the Makefile
+      duckdb_version: 19ccf2504f1b38009a080b91a82fc39a68443f6b
+      ci_tools_version: c286b12cee2aa16b714e76d0b46e530fcdb6dc05
+      extra_toolchains: rust;python3;unixodbc;
       exclude_archs: 'wasm_mvp;wasm_eh;wasm_threads;windows_amd64_mingw;'
       opt_in_archs: 'windows_arm64;'
       build_duckdb_shell: false
@@ -27,12 +28,13 @@ jobs:
   duckdb-deploy:
     name: Deploy extension binaries
     needs: duckdb-build
-    uses: duckdb/extension-ci-tools/.github/workflows/_extension_deploy.yml@v2.0-cyanoptera
+    uses: duckdb/extension-ci-tools/.github/workflows/_extension_deploy.yml@c286b12cee2aa16b714e76d0b46e530fcdb6dc05
     secrets: inherit
     with:
       extension_name: odbc_scanner
-      duckdb_version: v2.0.1
-      ci_tools_version: v2.0-cyanoptera
+      # The DuckDB commit of TARGET_DUCKDB_VERSION in the Makefile
+      duckdb_version: 19ccf2504f1b38009a080b91a82fc39a68443f6b
+      ci_tools_version: c286b12cee2aa16b714e76d0b46e530fcdb6dc05
       exclude_archs: 'wasm_mvp;wasm_eh;wasm_threads;windows_amd64_mingw;'
       opt_in_archs: 'windows_arm64;'
       deploy_latest: ${{ startsWith(github.ref, 'refs/heads/v') || github.ref == 'refs/heads/main' }}
