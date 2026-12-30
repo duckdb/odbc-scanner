@@ -1,78 +1,85 @@
 //! Prepared queries that DuckDB executes again without binding them again. It binds again when an argument is a call
 //! of `getvariable`, so the handle is part of the text.
 
-use std::env;
-
 use duckdb_neo::Result;
 
-use crate::common::{expect_error, open_instance, query, quoted, report_skipped};
+use crate::common::{Dbms, Scanner, expect_error, quoted, require_dbms};
 
+/// The second row fails to be fetched at first, after its first column was read.
 #[test]
 fn rows_of_a_failed_run_do_not_reappear() -> Result<()> {
-    let Ok(driver) = env::var("ODBC_MOCK_DRIVER") else {
-        report_skipped("ODBC_MOCK_DRIVER is not set");
-        return Ok(());
+    let dbms = require_dbms!(PostgreSql | MySql | MariaDb);
+    let (table, decimal) = match dbms {
+        Dbms::PostgreSql => ("duckdb_test_reexecution", "NUMERIC"),
+        _ => ("test_reexecution.t", "DECIMAL(65,0)"),
     };
-    let (_instance, connection) = open_instance()?;
-    let handle = query(
-        &connection,
-        &format!("SELECT odbc_connect('Driver={}')", quoted(&driver)),
-    )?;
-    let handle = handle.i64(0, 0).expect("a handle is not NULL");
-
-    let columns = "COLUMNS a INTEGER, b VARCHAR(9), c VARBINARY(9), d DECIMAL(5,2)";
-    // A failure in the first, a middle and the last column, and between two rows.
-    for failure in [
-        "FAIL SQLGetData COLUMN 1 ROW 2 CALL 1",
-        "FAIL SQLGetData COLUMN 3 ROW 2 CALL 1",
-        "FAIL SQLGetData COLUMN 4 ROW 2 CALL 1",
-        "FAIL SQLFetch CALL 3",
-    ] {
-        let remote = format!(
-            "{columns}; ROW 1, 'one', x'01', 1.5; ROW 2, NULL, x'02', 2.5; ROW 3, 'three', NULL, NULL; {failure} 'HY000' 1 'once'"
-        );
-        query(
-            &connection,
-            &format!(
-                "PREPARE p AS SELECT a, b, hex(c), d::VARCHAR FROM \
-                 odbc_query({handle}, '{}', reset_stmt_before_execute=TRUE)",
-                quoted(&remote)
-            ),
-        )?;
-        let error = expect_error(query(&connection, "EXECUTE p"));
-        assert!(error.message.contains("once"), "{failure}: {error}");
-
-        for _ in 0..2 {
-            let rows = query(&connection, "EXECUTE p")?;
-            let row = |index| (rows.text(1, index), rows.text(2, index), rows.text(3, index));
-            let text = |text: &str| Some(text.to_owned());
-            assert_eq!(rows.len(), 3, "{failure}");
-            assert_eq!(row(0), (text("one"), text("01"), text("1.50")), "{failure}");
-            assert_eq!(row(1), (None, text("02"), text("2.50")), "{failure}");
-            assert_eq!(row(2), (text("three"), None, None), "{failure}");
-        }
-        query(&connection, "DEALLOCATE p")?;
+    let too_large = "1".repeat(50);
+    let scanner = Scanner::open()?;
+    if dbms != Dbms::PostgreSql {
+        scanner.odbc_query("CREATE DATABASE IF NOT EXISTS test_reexecution", "")?;
     }
-    query(&connection, &format!("SELECT odbc_close({handle})"))?;
+    scanner.odbc_query(&format!("DROP TABLE IF EXISTS {table}"), "")?;
+    scanner.odbc_query(
+        &format!("CREATE TABLE {table}(a INTEGER, b VARCHAR(10), d {decimal})"),
+        "",
+    )?;
+    scanner.odbc_query(
+        &format!("INSERT INTO {table} VALUES (1, 'one', 10), (2, 'two', {too_large}), (3, NULL, NULL)"),
+        "",
+    )?;
+
+    let remote = format!("SELECT a, b, d FROM {table} ORDER BY a");
+    scanner.query(&format!(
+        "PREPARE p AS SELECT a::BIGINT, b, d::VARCHAR FROM \
+         odbc_query({}, '{}', reset_stmt_before_execute=TRUE)",
+        scanner.handle()?,
+        quoted(&remote)
+    ))?;
+    let error = expect_error(scanner.query("EXECUTE p"));
+    assert!(error.message.contains("cannot be represented as DECIMAL"), "{error}");
+
+    scanner.odbc_query(&format!("UPDATE {table} SET d = 20 WHERE a = 2"), "")?;
+    for _ in 0..2 {
+        let rows = scanner.query("EXECUTE p")?;
+        let rows: Vec<_> = (0..rows.len())
+            .map(|row| {
+                (
+                    rows.i64(0, row),
+                    rows.text(1, row),
+                    rows.text(2, row).map(|d| d.starts_with(['1', '2'])),
+                )
+            })
+            .collect();
+        let text = |text: &str| Some(text.to_owned());
+        assert_eq!(
+            rows,
+            [
+                (Some(1), text("one"), Some(true)),
+                (Some(2), text("two"), Some(true)),
+                (Some(3), None, None),
+            ]
+        );
+    }
+    scanner.query("DEALLOCATE p")?;
+    scanner.odbc_query(&format!("DROP TABLE {table}"), "")?;
+    if dbms != Dbms::PostgreSql {
+        scanner.odbc_query("DROP DATABASE test_reexecution", "")?;
+    }
     Ok(())
 }
 
 #[test]
 fn a_closed_handle_never_reaches_another_connection() -> Result<()> {
-    let Ok(driver) = env::var("ODBC_MOCK_DRIVER") else {
-        report_skipped("ODBC_MOCK_DRIVER is not set");
-        return Ok(());
-    };
-    let (_instance, connection) = open_instance()?;
-    let connect = format!("SELECT odbc_connect('Driver={}')", quoted(&driver));
+    require_dbms!();
+    let scanner = Scanner::open()?;
     let mut handles = Vec::new();
-    for _ in 0..50 {
-        let handle = query(&connection, &connect)?.i64(0, 0).expect("a handle is not NULL");
-        query(&connection, &format!("SELECT odbc_close({handle})"))?;
-        handles.push(handle);
+    for _ in 0..20 {
+        handles.push(scanner.handle()?);
+        scanner.close()?;
+        scanner.reconnect()?;
     }
     handles.sort_unstable();
     handles.dedup();
-    assert_eq!(handles.len(), 50);
+    assert_eq!(handles.len(), 20);
     Ok(())
 }

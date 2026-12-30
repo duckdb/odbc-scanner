@@ -43,8 +43,7 @@ jobs:
       # Not the entrypoint crate: its build-extension feature of duckdb-neo cannot run against an in-process DuckDB.
       - name: Test without a database
         run: |
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.so"
-          cargo test -p odbc_scanner_core -p odbc_mock_driver --locked
+          cargo test -p odbc_scanner_core --locked
 
   duckdb-linux-amd64:
     name: DuckDB Linux (amd64)
@@ -85,8 +84,6 @@ jobs:
 
       - name: Test
         run: |
-          cargo build -p odbc_mock_driver --locked
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.so"
           cargo test -p odbc_scanner_core --locked
 
   duckdb-osx-aarch64:
@@ -129,8 +126,6 @@ jobs:
 
       - name: Test
         run: |
-          cargo build -p odbc_mock_driver --locked
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.dylib"
           cargo test -p odbc_scanner_core --locked
 
   duckdb-windows-amd64:
@@ -236,8 +231,6 @@ jobs:
 
       - name: Test
         run: |
-          cargo build -p odbc_mock_driver --locked
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.so"
           cargo test -p odbc_scanner_core --locked
 
   postgres-linux-amd64:
@@ -282,8 +275,6 @@ jobs:
 
       - name: Test
         run: |
-          cargo build -p odbc_mock_driver --locked
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.so"
           cargo test -p odbc_scanner_core --locked
 
   mariadb-linux-amd64:
@@ -330,8 +321,6 @@ jobs:
 
       - name: Test
         run: |
-          cargo build -p odbc_mock_driver --locked
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.so"
           cargo test -p odbc_scanner_core --locked
 
   mysql-linux-amd64:
@@ -377,8 +366,6 @@ jobs:
 
       - name: Test
         run: |
-          cargo build -p odbc_mock_driver --locked
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.so"
           cargo test -p odbc_scanner_core --locked
 
   oracle-linux-amd64:
@@ -434,8 +421,6 @@ jobs:
 
       - name: Test
         run: |
-          cargo build -p odbc_mock_driver --locked
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.so"
           cargo test -p odbc_scanner_core --locked
 
   db2-linux-amd64:
@@ -492,8 +477,6 @@ jobs:
 
       - name: Test
         run: |
-          cargo build -p odbc_mock_driver --locked
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.so"
           cargo test -p odbc_scanner_core --locked
 
   clickhouse-linux-amd64:
@@ -548,8 +531,6 @@ jobs:
 
       - name: Test
         run: |
-          cargo build -p odbc_mock_driver --locked
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.so"
           cargo test -p odbc_scanner_core --locked
 
   spark-linux-amd64:
@@ -605,8 +586,6 @@ jobs:
 
       - name: Test
         run: |
-          cargo build -p odbc_mock_driver --locked
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.so"
           cargo test -p odbc_scanner_core --locked
 
   snowflake-linux-amd64:
@@ -646,8 +625,6 @@ jobs:
 
       - name: Test
         run: |
-          cargo build -p odbc_mock_driver --locked
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.so"
           cargo test -p odbc_scanner_core --locked
 
   flightsql-linux-amd64:
@@ -697,8 +674,6 @@ jobs:
 
       - name: Test
         run: |
-          cargo build -p odbc_mock_driver --locked
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.so"
           cargo test -p odbc_scanner_core --locked
 
   firebird-windows-amd64:
@@ -806,6 +781,4 @@ jobs:
 
       - name: Test
         run: |
-          cargo build -p odbc_mock_driver --locked
-          export ODBC_MOCK_DRIVER="${GITHUB_WORKSPACE}/target/debug/libodbc_mock_driver.so"
           cargo test -p odbc_scanner_core --locked

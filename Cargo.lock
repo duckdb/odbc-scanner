@@ -365,13 +365,6 @@ name = "odbc-defs"
 version = "0.1.0"
 
 [[package]]
-name = "odbc_mock_driver"
-version = "0.1.0"
-dependencies = [
- "odbc-defs",
-]
-
-[[package]]
 name = "odbc_scanner"
 version = "0.1.0"
 dependencies = [

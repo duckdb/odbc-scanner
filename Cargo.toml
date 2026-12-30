@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/odbc-defs", "crates/core", "crates/native", "crates/mock-driver"]
+members = ["crates/odbc-defs", "crates/core", "crates/native"]
 default-members = ["crates/native"]
 resolver = "3"
 

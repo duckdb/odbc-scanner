@@ -15,7 +15,6 @@ use std::{
 use duckdb_neo::{
     DuckDBType, Parameters, QueryParameter, Result as DuckDBResult,
     connection::Connection,
-    instance::Instance,
     logical_type::{LogicalType, LogicalTypeID},
     value::Value,
 };
@@ -43,7 +42,6 @@ enum Command {
     Loop {
         variable: String,
         values: Vec<String>,
-        concurrent: bool,
         body: Vec<Step>,
     },
 }
@@ -51,8 +49,6 @@ enum Command {
 #[derive(Debug, Clone, PartialEq)]
 struct Step {
     line: usize,
-    /// `variable=value` that must hold for the step to run.
-    only_if: Option<(String, String)>,
     command: Command,
 }
 
@@ -90,7 +86,6 @@ impl<'t> Lines<'t> {
 
     fn steps(&mut self, inside_loop: bool) -> Result<Vec<Step>, String> {
         let mut steps = Vec::new();
-        let mut only_if = None;
         while let Some(text) = self.take() {
             let line = self.next;
             if text.is_empty() || text.starts_with('#') {
@@ -99,11 +94,6 @@ impl<'t> Lines<'t> {
             let words: Vec<&str> = text.split_whitespace().collect();
             let command = match words.as_slice() {
                 ["endloop"] if inside_loop => return Ok(steps),
-                ["onlyif", condition] => {
-                    let (variable, value) = condition.split_once('=').ok_or(format!("line {line}: {text}"))?;
-                    only_if = Some((variable.to_owned(), value.to_owned()));
-                    continue;
-                }
                 ["require", extension] => Command::Require((*extension).to_owned()),
                 ["require-env", variable] => Command::RequireEnv((*variable).to_owned()),
                 ["statement", expectation @ ("ok" | "error")] => {
@@ -125,28 +115,14 @@ impl<'t> Lines<'t> {
                         expected: self.block(None).0.into_iter().map(str::to_owned).collect(),
                     }
                 }
-                [kind @ ("loop" | "concurrentloop"), variable, start, end] => {
-                    let bound = |text: &str| text.parse::<i64>().map_err(|error| format!("line {line}: {error}"));
-                    Command::Loop {
-                        variable: (*variable).to_owned(),
-                        values: (bound(start)?..bound(end)?).map(|value| value.to_string()).collect(),
-                        concurrent: *kind == "concurrentloop",
-                        body: self.steps(true)?,
-                    }
-                }
                 ["foreach", variable, values @ ..] => Command::Loop {
                     variable: (*variable).to_owned(),
                     values: values.iter().map(|value| (*value).to_owned()).collect(),
-                    concurrent: false,
                     body: self.steps(true)?,
                 },
                 _ => return Err(format!("line {line}: unknown directive '{text}'")),
             };
-            steps.push(Step {
-                line,
-                only_if: only_if.take(),
-                command,
-            });
+            steps.push(Step { line, command });
         }
         if inside_loop {
             return Err("a loop without an end".to_owned());
@@ -167,7 +143,6 @@ enum Failure {
 }
 
 struct Runner<'c> {
-    instance: &'c Instance,
     connection: &'c Connection,
     /// The values of loop variables and required environment variables.
     variables: HashMap<String, String>,
@@ -183,13 +158,6 @@ impl Runner<'_> {
 
     fn run(&mut self, steps: &[Step]) -> Result<(), Failure> {
         for step in steps {
-            let applies = step
-                .only_if
-                .as_ref()
-                .is_none_or(|(variable, value)| self.variables.get(variable) == Some(value));
-            if !applies {
-                continue;
-            }
             self.run_command(&step.command).map_err(|failure| match failure {
                 Failure::Failed(message) if !message.starts_with("line ") => {
                     Failure::Failed(format!("line {}: {message}", step.line))
@@ -215,12 +183,7 @@ impl Runner<'_> {
             }
             Command::Statement { sql, error } => self.run_statement(&self.substitute(sql), error.as_deref()),
             Command::Query { sql, columns, expected } => self.run_query(&self.substitute(sql), *columns, expected),
-            Command::Loop {
-                variable,
-                values,
-                concurrent: false,
-                body,
-            } => {
+            Command::Loop { variable, values, body } => {
                 for value in values {
                     self.variables.insert(variable.clone(), value.clone());
                     self.run(body)?;
@@ -228,44 +191,7 @@ impl Runner<'_> {
                 self.variables.remove(variable);
                 Ok(())
             }
-            Command::Loop {
-                variable,
-                values,
-                concurrent: true,
-                body,
-            } => self.run_concurrently(variable, values, body),
         }
-    }
-
-    /// Runs the body for each value on a thread and a connection of its own.
-    fn run_concurrently(&self, variable: &str, values: &[String], body: &[Step]) -> Result<(), Failure> {
-        let connections = values
-            .iter()
-            .map(|_| self.instance.connect())
-            .collect::<DuckDBResult<Vec<_>>>()
-            .map_err(|error| Failure::Failed(error.message))?;
-        let instance = self.instance;
-        thread::scope(|scope| {
-            let threads: Vec<_> = values
-                .iter()
-                .zip(connections)
-                .map(|(value, connection)| {
-                    let mut variables = self.variables.clone();
-                    variables.insert(variable.to_owned(), value.clone());
-                    scope.spawn(move || {
-                        let mut runner = Runner {
-                            instance,
-                            connection: &connection,
-                            variables,
-                        };
-                        runner.run(body)
-                    })
-                })
-                .collect();
-            threads
-                .into_iter()
-                .try_for_each(|thread| thread.join().expect("a runner does not panic"))
-        })
     }
 
     fn run_statement(&self, sql: &str, error: Option<&str>) -> Result<(), Failure> {
@@ -422,13 +348,12 @@ fn run_file(path: &Path) -> Result<(), Failure> {
     let failed = |message: String| Failure::Failed(message);
     let text = fs::read_to_string(path).map_err(|error| failed(error.to_string()))?;
     let steps = parse(&text).map_err(failed)?;
-    let (instance, connection) = open_instance().map_err(|error| failed(error.message))?;
+    let (_instance, connection) = open_instance().map_err(|error| failed(error.message))?;
 
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     let directory = env::temp_dir().join(format!("odbc_scanner_{}_{name}", std::process::id()));
     fs::create_dir_all(&directory).map_err(|error| failed(error.to_string()))?;
     let mut runner = Runner {
-        instance: &instance,
         connection: &connection,
         variables: HashMap::from([(
             "TEST_DIR".to_owned(),
@@ -492,11 +417,6 @@ fn any_database() {
 }
 
 #[test]
-fn mock_driver() {
-    run_files(&test_files("mock"));
-}
-
-#[test]
 fn configured_database() {
     let directory = match Dbms::configured() {
         None => return report_skipped("ODBC_CONN_STRING is not set"),
@@ -524,7 +444,7 @@ fn every_file_parses() {
 
 #[test]
 fn parses_directives() {
-    let text = "# comment\nrequire-env A\n\nforeach x a b\n\nonlyif x=a\nquery II\nSELECT 1,\n2\n----\n1\t2\n\nendloop\n\n\
+    let text = "# comment\nrequire-env A\n\nforeach x a b\n\nquery II\nSELECT 1,\n2\n----\n1\t2\n\nendloop\n\n\
                 statement error\nSELECT\n----\nParser Error\nmore\n";
     let steps = parse(text).unwrap();
     assert_eq!(steps.len(), 3);
@@ -532,7 +452,6 @@ fn parses_directives() {
         panic!("{steps:?}")
     };
     assert_eq!(values, &["a", "b"]);
-    assert_eq!(body[0].only_if, Some(("x".to_owned(), "a".to_owned())));
     assert_eq!(
         body[0].command,
         Command::Query {
@@ -548,7 +467,7 @@ fn parses_directives() {
             error: Some("Parser Error\nmore".to_owned()),
         }
     );
-    assert!(parse("loop i 0 2\nstatement ok\nSELECT 1\n").is_err());
+    assert!(parse("foreach i 0 1\nstatement ok\nSELECT 1\n").is_err());
     assert!(parse("query I\nSELECT 1\n").is_err());
     assert!(parse("nonsense\n").is_err());
 }

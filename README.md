@@ -52,7 +52,6 @@ The workspace has these crates:
 - `crates/core`: the functions of the extension.
 - `crates/native`: the entrypoint of the loadable extension.
 - `crates/odbc-defs`: the types and constants of ODBC.
-- `crates/mock-driver`: an ODBC driver for the tests that imitates other database drivers and their failures.
 
 ## Testing
 
@@ -60,12 +59,12 @@ The workspace has these crates:
 make test
 ```
 
-This runs the unit tests, the tests in `crates/core/tests` and the SQL files in `test/sql` against `build/debug`, with a DuckDB library that the build downloads. `make test_release` tests the release build. `cargo test -p odbc_scanner_core` runs the same tests without building an extension file, `ODBC_MOCK_DRIVER` has to name the mock driver then.
+This runs the unit tests, the tests in `crates/core/tests` and the SQL files in `test/sql` against `build/debug`, with a DuckDB library that the build downloads. `make test_release` tests the release build. `cargo test -p odbc_scanner_core` runs the same tests without building an extension file.
 
-Without further settings only the mock driver is used. Set `ODBC_CONN_STRING` to add the tests for a real database:
+Tests that need a database are skipped unless `ODBC_CONN_STRING` is set:
 
 ```shell
 ODBC_CONN_STRING='Driver={PostgreSQL Driver};Server=127.0.0.1;Username=postgres;Password=postgres;' make test
 ```
 
-The driver name selects the directory in `test/sql`, so it must be registered as `<DBMS> Driver`, see `resources/scripts/write_odbcinst_ini.sh`. `SQL_FILES=copy` limits the SQL tests to files with `copy` in their path. The language of the mock driver is described in `crates/mock-driver/src/lib.rs`.
+The driver name selects the directory in `test/sql`, so it must be registered as `<DBMS> Driver`, see `resources/scripts/write_odbcinst_ini.sh`. `SQL_FILES=copy` limits the SQL tests to files with `copy` in their path.
