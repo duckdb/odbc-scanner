@@ -264,11 +264,12 @@ impl Runner<'_> {
         }
     }
 
+    /// Like in DuckDB's Python runner, a pattern can match a part of the value.
     fn matches(&self, expected: &str, actual: &str, plain: impl Fn(&str, &str) -> bool) -> bool {
         let Some(pattern) = expected.strip_prefix("<REGEX>:") else {
             return plain(expected, actual);
         };
-        let sql = "SELECT regexp_full_match($1::VARCHAR, $2::VARCHAR, 's')";
+        let sql = "SELECT regexp_matches($1::VARCHAR, $2::VARCHAR, 's')";
         let parameters: [&dyn QueryParameter; 2] = [&actual, &pattern];
         let matched = self
             .connection
@@ -449,6 +450,19 @@ fn every_file_parses() {
             }
         }
     }
+}
+
+#[test]
+fn patterns_match_a_part_of_the_value() {
+    let (_instance, connection) = open_instance().unwrap();
+    let runner = Runner {
+        connection: &connection,
+        variables: HashMap::new(),
+    };
+    let matches = |expected| runner.matches(expected, "2026-12-30 15:30:38.546", |a, b| a == b);
+    assert!(matches(r"<REGEX>:\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"));
+    assert!(!matches(r"<REGEX>:\d{5}"));
+    assert!(!matches("2026-12-30 15:30:38"));
 }
 
 #[test]
