@@ -108,6 +108,11 @@ impl Dbms {
         self.cast(value, type_name, alias)
     }
 
+    /// `value` as it is, for example a quoted text.
+    pub fn select(self, value: &str) -> String {
+        format!("SELECT {value}{}", self.dual_clause())
+    }
+
     pub fn select_bigint(self, value: &str, alias: &str) -> String {
         format!("SELECT {}{}", self.cast_bigint(value, alias), self.dual_clause())
     }

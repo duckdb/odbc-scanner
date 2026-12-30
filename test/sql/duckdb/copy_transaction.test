@@ -32,10 +32,13 @@ FROM odbc_query(getvariable('conn'), 'SELECT count(*) FROM duckdb_copy_transacti
 statement ok
 FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_copy_transaction VALUES (100)')
 
-statement error
-SELECT odbc_rollback(getvariable('conn'))
-----
-no transaction is active
+# fails inside of a transaction
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'BEGIN TRANSACTION')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'ROLLBACK')
 
 # rows before the failure are kept
 

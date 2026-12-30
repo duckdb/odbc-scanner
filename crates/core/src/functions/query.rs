@@ -177,7 +177,7 @@ fn bind(context: &Context, input: &TableBindInput<'_>) -> Result<BoundQuery> {
     let mut fetchers = Vec::with_capacity(columns.len());
     for (index, column) in (1..).zip(&mut columns) {
         let kind = column.resolve(&quirks, &query)?;
-        input.add_result_column(&column.name, &column.logical_type(kind, context)?)?;
+        input.add_result_column(&column.result_name(index), &column.logical_type(kind, context)?)?;
         fetchers.push(column_fetcher(column, kind, index));
     }
     if columns.is_empty() {

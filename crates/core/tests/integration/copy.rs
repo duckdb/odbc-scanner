@@ -7,52 +7,58 @@ use duckdb_neo::{Parameters, Result, error::DuckDBError};
 
 use crate::common::{Scanner, expect_error, project_root, quoted, require_dbms};
 
-const DROP_TABLE: &str = "DROP TABLE NL_TRAIN_STATIONS";
-
-fn copy_stations(scanner: &Scanner, options: &str) -> Result<()> {
+fn copy_stations(scanner: &Scanner, table: &str, options: &str) -> Result<()> {
     let file = project_root().join("resources/data/nl_stations_short.csv");
     let sql = format!(
         "SELECT max(rows_processed)::BIGINT, bool_or(completed) FROM odbc_copy(getvariable('conn'), \
-         dest_table='NL_TRAIN_STATIONS', source_file='{}'{options})",
+         dest_table='{table}', source_file='{}'{options})",
         quoted(&file.to_string_lossy())
     );
     let rows = scanner.query(&sql)?;
     assert_eq!(rows.i64(0, 0), Some(3));
     assert_eq!(rows.bool(1, 0), Some(true));
-    let rows = scanner.odbc_query("SELECT count(*) FROM NL_TRAIN_STATIONS", "")?;
+    let rows = scanner.odbc_query(&format!("SELECT count(*) FROM {table}"), "")?;
     assert_eq!(rows.f64(0, 0), Some(3.0));
     Ok(())
 }
 
-const SELECT_STATION: &str = r#"SELECT "id", "code", "geo_lng" FROM NL_TRAIN_STATIONS WHERE "id" = 227"#;
+fn drop_table(table: &str) -> String {
+    format!("DROP TABLE {table}")
+}
+
+fn select_station(table: &str) -> String {
+    format!(r#"SELECT "id", "code", "geo_lng" FROM {table} WHERE "id" = 227"#)
+}
 
 #[test]
 fn file_into_oracle() -> Result<()> {
     require_dbms!(Oracle);
+    let table = "NL_TRAIN_STATIONS";
     let ddl = fs::read_to_string(project_root().join("resources/data/nl_stations_ora.sql")).unwrap();
     let scanner = Scanner::open()?;
-    scanner.odbc_query(DROP_TABLE, ", ignore_exec_failure=TRUE")?;
+    scanner.odbc_query(&drop_table(table), ", ignore_exec_failure=TRUE")?;
     scanner.odbc_query(&ddl, "")?;
-    copy_stations(&scanner, "")?;
-    let rows = scanner.odbc_query(SELECT_STATION, "")?;
+    copy_stations(&scanner, table, "")?;
+    let rows = scanner.odbc_query(&select_station(table), "")?;
     assert_eq!(rows.decimal(0, 0), Some(227));
     assert_eq!(rows.text(1, 0).as_deref(), Some("HDE"));
     assert_eq!(rows.decimal(2, 0), Some(589_361_100));
-    scanner.odbc_query(DROP_TABLE, "")?;
+    scanner.odbc_query(&drop_table(table), "")?;
     Ok(())
 }
 
 #[test]
 fn file_into_oracle_with_table_creation() -> Result<()> {
     require_dbms!(Oracle);
+    let table = "NL_TRAIN_STATIONS_CREATED";
     let scanner = Scanner::open()?;
-    scanner.odbc_query(DROP_TABLE, ", ignore_exec_failure=TRUE")?;
-    copy_stations(&scanner, ", create_table=TRUE")?;
-    let rows = scanner.odbc_query(SELECT_STATION, "")?;
+    scanner.odbc_query(&drop_table(table), ", ignore_exec_failure=TRUE")?;
+    copy_stations(&scanner, table, ", create_table=TRUE")?;
+    let rows = scanner.odbc_query(&select_station(table), "")?;
     assert_eq!(rows.decimal(0, 0), Some(227));
     assert_eq!(rows.text(1, 0).as_deref(), Some("HDE"));
     assert_eq!(rows.f64(2, 0), Some(5.893611));
-    scanner.odbc_query(DROP_TABLE, "")?;
+    scanner.odbc_query(&drop_table(table), "")?;
     Ok(())
 }
 

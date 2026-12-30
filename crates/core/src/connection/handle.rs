@@ -139,9 +139,13 @@ impl ConnectionHandle {
 impl Drop for ConnectionHandle {
     fn drop(&mut self) {
         // SAFETY: the handle is live, and its statements were freed before. Disconnecting a handle that is not
-        // connected fails without an effect.
+        // connected fails without an effect, and so does rolling back.
         unsafe {
-            self.manager().SQLDisconnect(self.raw);
+            if !SQL_SUCCEEDED(self.manager().SQLDisconnect(self.raw)) {
+                // Some drivers, like the one of DB2, stay connected while a transaction is open
+                self.manager().SQLEndTran(SQL_HANDLE_DBC, self.raw, SQL_ROLLBACK);
+                self.manager().SQLDisconnect(self.raw);
+            }
             self.manager().SQLFreeHandle(SQL_HANDLE_DBC, self.raw);
         }
     }

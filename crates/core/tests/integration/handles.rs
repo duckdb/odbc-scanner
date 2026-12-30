@@ -16,9 +16,14 @@ fn numbers(dbms: Dbms) -> &'static str {
     }
 }
 
+fn select_foo(dbms: Dbms) -> String {
+    dbms.select("'foo' AS a")
+}
+
 #[track_caller]
 fn assert_usable(scanner: &Scanner) {
-    let rows = scanner.odbc_query("SELECT 'foo' AS a", "").unwrap();
+    let dbms = Dbms::configured().expect("checked by require_dbms");
+    let rows = scanner.odbc_query(&select_foo(dbms), "").unwrap();
     assert_eq!(rows.text(0, 0).as_deref(), Some("foo"));
 }
 
@@ -125,9 +130,9 @@ fn failed_execution_of_a_prepared_statement() -> Result<()> {
 
 #[test]
 fn statement_dropped_before_the_connection_is_closed() -> Result<()> {
-    require_dbms!();
+    let select = select_foo(require_dbms!());
     let scanner = Scanner::open()?;
-    let statement = scanner.prepare_odbc_query("SELECT 'foo' AS a", "")?;
+    let statement = scanner.prepare_odbc_query(&select, "")?;
     execute(&statement, &[])?;
     drop(statement);
     scanner.close()?;
@@ -144,12 +149,12 @@ fn assert_not_found(result: Result<Rows>) {
 
 #[test]
 fn statement_executed_and_dropped_after_odbc_close() -> Result<()> {
-    require_dbms!();
+    let select = select_foo(require_dbms!());
     let scanner = Scanner::open()?;
-    let executed = scanner.prepare_odbc_query("SELECT 'foo' AS a", "")?;
-    let unused = scanner.prepare_odbc_query("SELECT 'bar' AS a", "")?;
+    let executed = scanner.prepare_odbc_query(&select, "")?;
+    let unused = scanner.prepare_odbc_query(&select, "")?;
     execute(&executed, &[])?;
-    scanner.odbc_query("SELECT 'foo' AS a", "")?;
+    scanner.odbc_query(&select, "")?;
     scanner.close()?;
     assert_not_found(execute(&executed, &[]));
     assert_not_found(execute(&executed, &[]));
@@ -163,12 +168,12 @@ fn statement_executed_and_dropped_after_odbc_close() -> Result<()> {
 /// A new connection must not be taken for the closed one that a statement was prepared on.
 #[test]
 fn statement_of_a_closed_connection_with_new_connections() -> Result<()> {
-    require_dbms!();
+    let select = select_foo(require_dbms!());
     let scanner = Scanner::open()?;
     let handle = scanner.handle()?;
     let statement = scanner
         .connection
-        .prepare(format!("FROM odbc_query({handle}, 'SELECT ''foo'' AS a')"), false)?;
+        .prepare(format!("FROM odbc_query({handle}, '{}')", quoted(&select)), false)?;
     let others = (0..10)
         .map(|_| {
             scanner.close()?;
@@ -184,23 +189,43 @@ fn statement_of_a_closed_connection_with_new_connections() -> Result<()> {
 }
 
 #[test]
-fn statement_with_close_connection() -> Result<()> {
-    require_dbms!();
+fn connection_closed_with_an_open_transaction() -> Result<()> {
+    let dbms = require_dbms!(Db2 | PostgreSql);
     let scanner = Scanner::open()?;
-    let statement = scanner.prepare_odbc_query("SELECT 'foo' AS a", ", close_connection=TRUE")?;
+    let create = "CREATE TABLE duckdb_test_closed_transaction(a INTEGER)";
+    scanner.query("SELECT odbc_begin_transaction(getvariable('conn'))")?;
+    scanner.odbc_query(create, "")?;
+    scanner.close()?;
+
+    scanner.reconnect()?;
+    if dbms == Dbms::Db2 {
+        // Otherwise it waits forever for the locks of a connection that is still open
+        scanner.odbc_query("SET CURRENT LOCK TIMEOUT 10", "")?;
+    }
+    // The table was rolled back
+    scanner.odbc_query(create, "")?;
+    scanner.odbc_query("DROP TABLE duckdb_test_closed_transaction", "")?;
+    Ok(())
+}
+
+#[test]
+fn statement_with_close_connection() -> Result<()> {
+    let select = select_foo(require_dbms!());
+    let scanner = Scanner::open()?;
+    let statement = scanner.prepare_odbc_query(&select, ", close_connection=TRUE")?;
     assert_eq!(execute(&statement, &[])?.text(0, 0).as_deref(), Some("foo"));
     assert_not_found(execute(&statement, &[]));
     drop(statement);
-    assert_not_found(scanner.odbc_query("SELECT 'foo' AS a", ""));
+    assert_not_found(scanner.odbc_query(&select, ""));
     Ok(())
 }
 
 #[test]
 fn connection_string_instead_of_a_handle() -> Result<()> {
-    require_dbms!();
+    let select = select_foo(require_dbms!());
     let (_instance, connection) = open_instance()?;
     let conn_string = quoted(&std::env::var("ODBC_CONN_STRING").expect("checked above"));
-    let sql = format!("FROM odbc_query('{conn_string}', 'SELECT ''foo'' AS a')");
+    let sql = format!("FROM odbc_query('{conn_string}', '{}')", quoted(&select));
     for _ in 0..10 {
         assert_eq!(query(&connection, &sql)?.text(0, 0).as_deref(), Some("foo"));
     }

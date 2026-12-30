@@ -1,6 +1,6 @@
 //! The result columns of a statement and the DuckDB types they map to.
 
-use std::fmt;
+use std::{borrow::Cow, fmt};
 
 use duckdb_neo::{
     DuckDBType, Error, Parameters, Result,
@@ -151,6 +151,15 @@ impl Column {
                 self.odbc_type, self.name
             ))
         })
+    }
+
+    /// The name for the column at `index`, from 1. Columns without one are called `C0`, `C1` and so on: DuckDB does not
+    /// accept two columns with an empty name.
+    pub fn result_name(&self, index: SQLUSMALLINT) -> Cow<'_, str> {
+        if self.name.is_empty() {
+            return Cow::Owned(format!("C{}", index - 1));
+        }
+        Cow::Borrowed(&self.name)
     }
 
     pub fn logical_type<C: HasFactory>(&self, kind: ColumnKind, link: &C) -> Result<LogicalType> {

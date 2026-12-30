@@ -523,7 +523,8 @@ jobs:
           patchelf --clear-execstack "${CLICKHOUSE_ODBC_LIB_PATH}"
           patchelf --print-execstack "${CLICKHOUSE_ODBC_LIB_PATH}"
           ldd "${CLICKHOUSE_ODBC_LIB_PATH}"
-          ./resources/scripts/write_odbcinst_ini.sh ClickHouse "${CLICKHOUSE_ODBC_LIB_PATH}"
+          # The driver crashes when threads use it at the same time
+          ./resources/scripts/write_odbcinst_ini.sh ClickHouse "${CLICKHOUSE_ODBC_LIB_PATH}" 3
           python ./resources/scripts/pyodbc_version.py --dbms ClickHouse --conn-str "${ODBC_CONN_STRING}"
 
       - name: Set up Rust
@@ -769,7 +770,8 @@ jobs:
           unzip -q 4.50.FC13W10.zip
           ldd "${INFORMIX_ODBC_LIB_PATH}"
           echo 'informix    onsoctcp    localhost   9088' >> "${INFORMIXSQLHOST}"
-          ./resources/scripts/write_odbcinst_ini.sh Informix "${INFORMIX_ODBC_LIB_PATH}"
+          # The driver crashes when threads use it at the same time
+          ./resources/scripts/write_odbcinst_ini.sh Informix "${INFORMIX_ODBC_LIB_PATH}" 3
           echo '[ODBC]' >> ~/.odbc.ini
           echo 'Unicode=UCS-2' >> ~/.odbc.ini
           echo '~/.odbc.ini'

@@ -29,7 +29,7 @@ fn no_rows() -> Result<()> {
 
 #[test]
 fn connect_opens_one_connection_per_batch() -> Result<()> {
-    require_dbms!();
+    let select = require_dbms!().select("1");
     let scanner = Scanner::open()?;
     let conn_string = std::env::var("ODBC_CONN_STRING").expect("checked by require_dbms");
     // The second connection string is not even looked at.
@@ -41,14 +41,14 @@ fn connect_opens_one_connection_per_batch() -> Result<()> {
     let handle = rows.i64(0, 0).expect("the first row has a handle");
     assert_eq!(rows.i64(0, 1), None);
 
-    let rows = scanner.query(&format!("FROM odbc_query({handle}, 'SELECT 1', close_connection=TRUE)"))?;
+    let rows = scanner.query(&format!("FROM odbc_query({handle}, '{select}', close_connection=TRUE)"))?;
     assert_eq!(rows.len(), 1);
     Ok(())
 }
 
 #[test]
 fn close_acts_on_the_first_row() -> Result<()> {
-    require_dbms!();
+    let select = require_dbms!().select("1");
     let scanner = Scanner::open()?;
     let (first, second) = (connect(&scanner)?, connect(&scanner)?);
 
@@ -56,9 +56,9 @@ fn close_acts_on_the_first_row() -> Result<()> {
     assert_eq!(rows.len(), 2);
     assert!((0..2).all(|row| rows.text(0, row).is_none()));
 
-    let error = expect_error(scanner.query(&format!("FROM odbc_query({first}, 'SELECT 1')")));
+    let error = expect_error(scanner.query(&format!("FROM odbc_query({first}, '{select}')")));
     assert!(error.message.contains("ODBC connection not found on bind"), "{error}");
-    let rows = scanner.query(&format!("FROM odbc_query({second}, 'SELECT 1', close_connection=TRUE)"))?;
+    let rows = scanner.query(&format!("FROM odbc_query({second}, '{select}', close_connection=TRUE)"))?;
     assert_eq!(rows.len(), 1);
     Ok(())
 }

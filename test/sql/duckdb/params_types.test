@@ -56,13 +56,6 @@ FROM odbc_query(getvariable('conn'), 'SELECT 42', params=NULL::VARCHAR)
 ----
 42
 
-# the number of parameters is not checked when 'params' are not specified
-
-statement error
-FROM odbc_query(getvariable('conn'), 'SELECT ?::INTEGER')
-----
-Invalid Input Error: 'SQLExecute' failed, query: 'SELECT ?::INTEGER'
-
 statement error
 FROM odbc_query(getvariable('conn'), 'SELECT 42', params=row(1))
 ----

@@ -25,7 +25,7 @@ const THREADS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Command {
-    /// Skip the file unless the extension is there.
+    /// Skip the file unless the extension is there, or on Windows for `notwindows`.
     Require(String),
     /// Skip the file unless the variable is set.
     RequireEnv(String),
@@ -171,6 +171,12 @@ impl Runner<'_> {
     fn run_command(&mut self, command: &Command) -> Result<(), Failure> {
         match command {
             Command::Require(extension) if extension == "odbc_scanner" => Ok(()),
+            Command::Require(platform) if platform == "notwindows" => {
+                if cfg!(windows) {
+                    return Err(Failure::Skip("does not apply to Windows".to_owned()));
+                }
+                Ok(())
+            }
             Command::Require(extension) => self
                 .connection
                 .execute(format!("LOAD {extension}"), Parameters::None)
@@ -332,7 +338,10 @@ impl Cell {
             return true;
         }
         match self.type_id {
-            LogicalTypeID::Boolean => matches!((self.text.as_str(), expected), ("true", "1") | ("false", "0")),
+            LogicalTypeID::Boolean => {
+                self.text.eq_ignore_ascii_case(expected)
+                    || matches!((self.text.as_str(), expected), ("true", "1") | ("false", "0"))
+            }
             LogicalTypeID::Float | LogicalTypeID::Double | LogicalTypeID::Decimal => {
                 match (self.text.parse::<f64>(), expected.parse::<f64>()) {
                     (Ok(actual), Ok(expected)) => (actual - expected).abs() <= expected.abs() * 1e-6,
