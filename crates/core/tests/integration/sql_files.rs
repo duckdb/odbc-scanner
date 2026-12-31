@@ -25,7 +25,7 @@ const THREADS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Command {
-    /// Skip the file unless the extension is there, or on Windows for `notwindows`.
+    /// Skip the file unless the extension is there.
     Require(String),
     /// Skip the file unless the variable is set.
     RequireEnv(String),
@@ -171,12 +171,6 @@ impl Runner<'_> {
     fn run_command(&mut self, command: &Command) -> Result<(), Failure> {
         match command {
             Command::Require(extension) if extension == "odbc_scanner" => Ok(()),
-            Command::Require(platform) if platform == "notwindows" => {
-                if cfg!(windows) {
-                    return Err(Failure::Skip("does not apply to Windows".to_owned()));
-                }
-                Ok(())
-            }
             Command::Require(extension) => self
                 .connection
                 .execute(format!("LOAD {extension}"), Parameters::None)

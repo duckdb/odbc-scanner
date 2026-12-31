@@ -51,7 +51,6 @@ jobs:
     needs: checks
     env:
       ODBC_CONN_STRING: Driver={DuckDB Driver};
-      DUCKDB_ODBC_LIB_URL: https://github.com/duckdb/duckdb-odbc/releases/download/v2.0.1.0/duckdb_odbc-linux-amd64.zip
       DUCKDB_ODBC_LIB_PATH: ${{ github.workspace }}/odbc/libduckdb_odbc.so
     steps:
       - name: Checkout
@@ -69,13 +68,10 @@ jobs:
             unixodbc
 
       - name: DuckDB ODBC Lib
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir odbc
-          pushd odbc
-          curl --no-progress-meter -LO "${DUCKDB_ODBC_LIB_URL}"
-          unzip -q duckdb_odbc-linux-amd64.zip
-          ls -laR
-          popd
+          ./resources/scripts/download_duckdb_odbc.sh linux-amd64 odbc
           ./resources/scripts/write_odbcinst_ini.sh DuckDB "${DUCKDB_ODBC_LIB_PATH}"
           python ./resources/scripts/pyodbc_version.py --dbms DuckDB --conn-str "${ODBC_CONN_STRING}"
 
@@ -92,7 +88,6 @@ jobs:
     needs: duckdb-linux-amd64
     env:
       ODBC_CONN_STRING: Driver={DuckDB Driver};
-      DUCKDB_ODBC_LIB_URL: https://github.com/duckdb/duckdb-odbc/releases/download/v2.0.1.0/duckdb_odbc-macos-arm64.zip
       DUCKDB_ODBC_LIB_PATH: ${{ github.workspace }}/odbc/libduckdb_odbc.dylib
     steps:
       - uses: actions/checkout@v6
@@ -109,14 +104,10 @@ jobs:
           python-version: "3.14"
 
       - name: DuckDB ODBC Lib
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir odbc
-          pushd odbc
-          curl --no-progress-meter -LO "${DUCKDB_ODBC_LIB_URL}"
-          unzip -q duckdb_odbc-macos-arm64.zip
-          ls -laR
-          popd
-          ./resources/scripts/macos_update_downloaded_lib.sh ${DUCKDB_ODBC_LIB_PATH}
+          ./resources/scripts/download_duckdb_odbc.sh macos-arm64 odbc
           ./resources/scripts/write_odbcinst_ini.sh DuckDB "${DUCKDB_ODBC_LIB_PATH}"
           python -m pip install pyodbc
           python ./resources/scripts/pyodbc_version.py --dbms DuckDB --conn-str "${ODBC_CONN_STRING}"
@@ -134,7 +125,6 @@ jobs:
     needs: duckdb-linux-amd64
     env:
       ODBC_CONN_STRING: Driver={DuckDB Driver};
-      DUCKDB_ODBC_LIB_URL: https://github.com/duckdb/duckdb-odbc/releases/download/v2.0.1.0/duckdb_odbc-windows-amd64.zip
     steps:
       - uses: actions/checkout@v6
         with:
@@ -150,12 +140,11 @@ jobs:
 
       - name: DuckDB ODBC Lib
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir odbc
+          ./resources/scripts/download_duckdb_odbc.sh windows-amd64 odbc
           pushd odbc
-          curl --no-progress-meter -LO "${DUCKDB_ODBC_LIB_URL}"
-          unzip -q duckdb_odbc-windows-amd64.zip
-          ls -laR
           ./odbc_install.exe //CI //Install
           popd
           python -m pip install pyodbc
