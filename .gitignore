@@ -1,8 +1,8 @@
-/cmake_build
+/target
 /build
 /configure
+/duckdb
+/duckdb_unittest_tempdir
 /.idea
 /.vscode
-/resources/scripts/__pycache__
-/CLAUDE.md
-/AGENTS.md
+__pycache__

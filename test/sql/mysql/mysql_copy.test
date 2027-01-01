@@ -1,0 +1,189 @@
+# name: test/sql/mysql/mysql_copy.test
+# description: test for odbc_copy() with MySQL
+# group: [sql_mysql_copy]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP DATABASE IF EXISTS duckdb_test_copy')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CREATE DATABASE duckdb_test_copy')
+
+# all source types
+
+statement ok
+CREATE TABLE source_sql AS SELECT '
+  SELECT 1 AS id, TRUE AS b, (-128)::TINYINT AS i1, 255::UTINYINT AS u1, (-32768)::SMALLINT AS i2, 65535::USMALLINT AS u2,
+    (-2147483648)::INTEGER AS i4, 4294967295::UINTEGER AS u4, (-9223372036854775808)::BIGINT AS i8, 18446744073709551615::UBIGINT AS u8,
+    1.5::FLOAT AS f4, 1e300::DOUBLE AS f8,
+    (-1.234)::DECIMAL(4,3) AS d4, 123456.789::DECIMAL(9,3) AS d9, 123456789012345.123::DECIMAL(18,3) AS d18, (-12345678901234567890123456789012345.123)::DECIMAL(38,3) AS d38,
+    ''é😀'' AS v, ''\x00\x01\xFF''::BLOB AS y, ''2020-02-29''::DATE AS da, ''10:11:12''::TIME AS tm,
+    ''2020-02-29 10:11:12.123456''::TIMESTAMP AS ts, ''1969-12-31 10:11:12.123456''::TIMESTAMP_NS AS tn, ''2020-02-29 10:11:12+02''::TIMESTAMPTZ AS tz
+  UNION ALL BY NAME SELECT 2 AS id
+  UNION ALL BY NAME SELECT 3 AS id, FALSE AS b, '''' AS v, 0::DECIMAL(4,3) AS d4
+  ORDER BY id
+' AS sql
+
+statement ok
+SET VARIABLE source_sql = (SELECT sql FROM source_sql)
+
+statement ok
+SET VARIABLE column_types = MAP {
+  'DUCKDB_TYPE_BOOLEAN': 'BOOLEAN', 'DUCKDB_TYPE_TINYINT': 'TINYINT', 'DUCKDB_TYPE_UTINYINT': 'TINYINT UNSIGNED', 'DUCKDB_TYPE_SMALLINT': 'SMALLINT',
+  'DUCKDB_TYPE_UINTEGER': 'BIGINT', 'DUCKDB_TYPE_BIGINT': 'BIGINT', 'DUCKDB_TYPE_UBIGINT': 'BIGINT UNSIGNED', 'DUCKDB_TYPE_FLOAT': 'FLOAT', 'DUCKDB_TYPE_DOUBLE': 'DOUBLE',
+  'DUCKDB_TYPE_DECIMAL': 'NUMERIC({typmod1},{typmod2})', 'DUCKDB_TYPE_VARCHAR': 'LONGTEXT CHARACTER SET utf8mb4', 'DUCKDB_TYPE_BLOB': 'LONGBLOB', 'DUCKDB_TYPE_DATE': 'DATE',
+  'DUCKDB_TYPE_TIME': 'TIME', 'DUCKDB_TYPE_TIMESTAMP': 'DATETIME(6)', 'DUCKDB_TYPE_TIMESTAMP_NS': 'DATETIME(6)', 'DUCKDB_TYPE_TIMESTAMP_TZ': 'DATETIME(6)'
+}
+
+foreach options batch_size=1 batch_size=2 batch_size=16 decimal_params_as_chars=TRUE
+
+query I
+SELECT max(rows_processed) FROM odbc_copy(getvariable('conn'), dest_table='duckdb_test_copy.t', create_table=TRUE, column_quotes='`',
+  column_types=getvariable('column_types'), source_query=getvariable('source_sql'), ${options})
+----
+3
+
+query IIIIIIIIIIIIIIIIIIIIIII
+FROM odbc_query(getvariable('conn'), 'SELECT * FROM duckdb_test_copy.t ORDER BY id')
+----
+1	1	-128	255	-32768	65535	-2147483648	4294967295	-9223372036854775808	18446744073709551615	1.5	1e+300	-1.234	123456.789	123456789012345.123	-12345678901234567890123456789012345.123	é😀	\x00\x01\xFF	2020-02-29	10:11:12	2020-02-29 10:11:12.123456	1969-12-31 10:11:12.123456	2020-02-29 08:11:12
+2	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL
+3	0	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	0.000	NULL	NULL	NULL	(empty)	NULL	NULL	NULL	NULL	NULL	NULL
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_test_copy.t')
+
+endloop
+
+# batches and tails
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CREATE TABLE duckdb_test_copy.t(`A b` INTEGER PRIMARY KEY, v VARCHAR(20))')
+
+foreach batch_size 1 16 2048
+
+foreach rows 1 17 2049
+
+query I
+SELECT max(rows_processed) = ${rows} FROM odbc_copy(getvariable('conn'), dest_table='duckdb_test_copy.t', batch_size=${batch_size}, column_quotes='`',
+  source_query='SELECT i::INTEGER AS "A b", CASE WHEN i % 2 = 0 THEN ''v'' || i END AS v FROM range(${rows}) t(i)')
+----
+true
+
+query I
+SELECT c = ${rows} AND s = ${rows} * (${rows} - 1) // 2 AND n = ${rows} // 2 AND e = 0 FROM odbc_query(getvariable('conn'), '
+  SELECT count(*) AS c, sum(`A b`) AS s, count(*) - count(v) AS n, count(CASE WHEN v <> concat(''v'', `A b`) THEN 1 END) AS e FROM duckdb_test_copy.t
+')
+----
+true
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'TRUNCATE duckdb_test_copy.t')
+
+endloop
+
+endloop
+
+# failure rolls back all rows, auto-commit mode is restored
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_test_copy.t', column_quotes='', source_query='SELECT ''v'' AS v, CASE WHEN i <> 3000 THEN i ELSE 1 END::INTEGER AS "`A b`" FROM range(5000) t(i)')
+----
+Duplicate entry '1' for key
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT count(*) FROM duckdb_test_copy.t')
+----
+0
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_copy.t VALUES (-1, NULL)')
+
+statement ok
+SELECT odbc_rollback(getvariable('conn'))
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT count(*) FROM duckdb_test_copy.t')
+----
+1
+
+# transaction is committed when it has more than 'max_records_in_transaction' records
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_test_copy.t', column_quotes='`', source_query='SELECT unnest([10, 11, 12, 13, 14, 14])::INTEGER AS "A b"', batch_size=1, max_records_in_transaction=2)
+----
+Duplicate entry '14' for key
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT `A b` FROM duckdb_test_copy.t ORDER BY 1')
+----
+-1
+10
+11
+12
+
+# rows before the failure are kept without a transaction
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_test_copy.t', column_quotes='`', source_query='SELECT unnest([20, 21, 22, 22])::INTEGER AS "A b"', batch_size=2, copy_in_transaction=FALSE)
+----
+Duplicate entry '22' for key
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT `A b` FROM duckdb_test_copy.t WHERE `A b` >= 20 ORDER BY 1')
+----
+20
+21
+
+# types that have no default mapping
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_test_copy.t2', create_table=TRUE, source_query='SELECT ''foo'' AS a')
+----
+Invalid Input Error: 'odbc_copy' error: column type not recognized, id: 25, name: 'DUCKDB_TYPE_VARCHAR'
+
+# user specified queries
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), batch_size=2,
+  dest_query='INSERT INTO duckdb_test_copy.t(`A b`) VALUES (?), (?)', dest_query_single='INSERT INTO duckdb_test_copy.t(`A b`) VALUES (? + 1000)',
+  source_query='SELECT i::INTEGER AS a FROM range(100, 105) t(i)')
+----
+true	5
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT count(*), sum(`A b`) FROM duckdb_test_copy.t WHERE `A b` >= 100')
+----
+5	1510
+
+# more parameters than SQLSMALLINT can hold
+
+statement ok
+SET VARIABLE wide_source = (SELECT 'SELECT ' || string_agg('i::INTEGER AS c' || n, ', ' ORDER BY n) || ' FROM range(2048) t(i)' FROM range(16) t(n))
+
+query I
+SELECT max(rows_processed) FROM odbc_copy(getvariable('conn'), dest_table='duckdb_test_copy.t3', create_table=TRUE, column_quotes='', batch_size=1024, source_query=getvariable('wide_source'))
+----
+2048
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_test_copy.t3', column_quotes='', batch_size=2048, source_query=getvariable('wide_source'))
+----
+Invalid Input Error: Incorrect number of parameters specified, query: 'INSERT INTO duckdb_test_copy.t3 (
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT count(*), sum(c15) FROM duckdb_test_copy.t3')
+----
+2048	2096128
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP DATABASE duckdb_test_copy')
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

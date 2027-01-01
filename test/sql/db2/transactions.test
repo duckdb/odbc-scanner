@@ -119,6 +119,9 @@ statement ok
 FROM odbc_query(getvariable('conn1'), 'DROP TABLE duckdb_transactions_test')
 
 statement ok
+SELECT odbc_commit(getvariable('conn1'))
+
+statement ok
 SELECT odbc_close(getvariable('conn1'))
 
 statement ok

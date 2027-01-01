@@ -1,0 +1,60 @@
+# name: test/sql/duckdb/type_nested.test
+# description: test for types without a direct ODBC counterpart
+# group: [duckdb_type_nested]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+# the driver converts these types to text
+
+query IIIII
+FROM odbc_query(getvariable('conn'), 'SELECT [1, 2], {a: 1}, MAP {1: 2}, [NULL, ''x''], [1, 2]::INTEGER[2]')
+----
+[1, 2]	{'a': 1}	{1=2}	[NULL, x]	[1, 2]
+
+query IIIII
+FROM odbc_query(getvariable('conn'), '
+  SELECT INTERVAL 1 DAY, ''a''::ENUM(''a'', ''b''), ''12:34:56+02''::TIMETZ, 12345678901234567890123456789012345678901234567890::BIGNUM, NULL::INTERVAL
+')
+----
+1 day	a	12:34:56+02	12345678901234567890123456789012345678901234567890	NULL
+
+query I
+SELECT DISTINCT column_type FROM (
+  DESCRIBE FROM odbc_query(getvariable('conn'), 'SELECT [1] AS c1, {a: 1} AS c2, INTERVAL 1 DAY AS c3, ''a''::ENUM(''a'') AS c4')
+)
+----
+VARCHAR
+
+# 128-bit integers are described as NUMERIC, the driver fails to fetch them
+
+query I
+SELECT column_type FROM (
+  DESCRIBE FROM odbc_query(getvariable('conn'), 'SELECT 1::HUGEINT')
+)
+----
+DECIMAL(38,0)
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT 1::HUGEINT')
+----
+Invalid Input Error: 'SQLGetData' failed, C type: 2, column index: 1, column type: code: 2, concise type: 2, type name: 'INT128', unsigned: 1, precision: 38, scale: 0, source precision: 38,  query: 'SELECT 1::HUGEINT'
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT ''101''::BIT')
+----
+Invalid Input Error: 'SQLGetData' failed, C type: -7, column index: 1
+
+# the connection can be used after the failed fetch
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT 1::HUGEINT, ''foo''', decimal_columns_as_chars=TRUE)
+----
+1	foo
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

@@ -1,0 +1,116 @@
+# name: test/sql/postgres/postgres_params.test
+# description: test for parameters with PostgreSQL
+# group: [sql_postgres_params]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+query IIIIII
+FROM odbc_query(getvariable('conn'), 'SELECT ?::boolean AS a, ?::boolean AS b, ?::smallint AS c, ?::int AS d, ?::bigint AS e, ?::numeric(20) AS f',
+  params=row(TRUE, FALSE, (-32768)::SMALLINT, (-2147483648)::INTEGER, (-9223372036854775808)::BIGINT, 18446744073709551615::UBIGINT))
+----
+1	0	-32768	-2147483648	-9223372036854775808	18446744073709551615
+
+query IIII
+FROM odbc_query(getvariable('conn'), 'SELECT ?::int AS a, ?::int AS b, ?::int AS c, ?::bigint AS d', params=row((-128)::TINYINT, 255::UTINYINT, 65535::USMALLINT, 4294967295::UINTEGER))
+----
+-128	255	65535	4294967295
+
+query IIII
+FROM odbc_query(getvariable('conn'), 'SELECT ?::real AS a, ?::float8 AS b, ?::numeric(4,3) AS c, ?::numeric(38,3) AS d',
+  params=row(1.5::FLOAT, 1e300::DOUBLE, (-1.234)::DECIMAL(4,3), 12345678901234567890123456789012345.123::DECIMAL(38,3)))
+----
+1.5	1e+300	-1.234	12345678901234567890123456789012345.123
+
+query IIII
+FROM odbc_query(getvariable('conn'), 'SELECT ?::text AS a, length(?::text) AS b, ?::text AS c, ?::bytea AS d', params=row('aé€😀𝄞', 'aé€😀𝄞', '', '\x00\x01\xFF'::BLOB))
+----
+aé€😀𝄞	5	(empty)	\x00\x01\xFF
+
+query IIIII
+FROM odbc_query(getvariable('conn'), 'SELECT ?::date AS a, ?::time AS b, ?::timestamp AS c, ?::timestamp AS d, ?::timestamp AS e',
+  params=row('2020-02-29'::DATE, '10:11:12.5'::TIME, '1969-12-31 10:11:12.123456'::TIMESTAMP, '2020-02-29 10:11:12.123456789'::TIMESTAMP_NS, '2020-02-29 10:11:12+02'::TIMESTAMPTZ))
+----
+2020-02-29	10:11:12	1969-12-31 10:11:12.123456	2020-02-29 10:11:12.123456	2020-02-29 08:11:12
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ?::uuid AS a, ?::uuid AS b', params=row('6e0a6c5c-7d1f-4a3e-9d3e-0123456789ab'::UUID, 'ffffffff-ffff-ffff-ffff-fffffffffffe'::UUID))
+----
+6e0a6c5c-7d1f-4a3e-9d3e-0123456789ab	ffffffff-ffff-ffff-ffff-fffffffffffe
+
+query IIIIIIIII
+FROM odbc_query(getvariable('conn'), 'SELECT ?::boolean AS a, ?::int AS b, ?::numeric(9,2) AS c, ?::float8 AS d, ?::text AS e, ?::bytea AS f, ?::date AS g, ?::timestamp AS h, ?::uuid AS i',
+  params=row(NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL))
+----
+NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL
+
+# numbers for character parameters
+
+query IIII
+FROM odbc_query(getvariable('conn'), 'SELECT ?::text AS a, ?::text AS b, ?::text AS c, ?::text AS d', params=row(42, 1.5::DOUBLE, 0.1::FLOAT, 1.10::DECIMAL(5,2)))
+----
+42	1.5	0.100000001	1.10
+
+foreach options decimal_params_as_chars=TRUE integral_params_as_decimals=TRUE
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ?::numeric(9,2) AS a, ?::numeric(9,2) AS b', params=row(125, 1.25), ${options})
+----
+125.00	1.25
+
+endloop
+
+# negative integers passed as DECIMALs become unsigned 64-bit numbers
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ?::numeric(38) AS a, ?::numeric(38) AS b', params=row(1, (-1)::BIGINT), integral_params_as_decimals=TRUE)
+----
+1	18446744073709551615
+
+query II
+SELECT a, b = repeat('ab😀', 100000) FROM odbc_query(getvariable('conn'), 'SELECT length(?::text) AS a, ?::text AS b', params=row(repeat('ab😀', 100000), repeat('ab😀', 100000)))
+----
+300000	true
+
+query I
+SELECT a = repeat('\x00\xFF'::BLOB, 100000) FROM odbc_query(getvariable('conn'), 'SELECT ?::bytea AS a', params=row(repeat('\x00\xFF'::BLOB, 100000)))
+----
+true
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT ?::int', params=row('foo'))
+----
+Invalid Input Error: 'SQLExecute' failed, query: 'SELECT ?::int', return: -1, diagnostics: '22P02(1): ERROR: invalid input syntax for type integer: "foo"
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT ?::int', params=row(1, 2))
+----
+Binder Error: Incorrect number of parameters specified, query: 'SELECT ?::int', expected: 1, actual: 2
+
+statement ok
+PREPARE postgres_params_ps AS FROM odbc_query(getvariable('conn'), 'SELECT ?::int AS a, ?::text AS b', params=row(?::INTEGER, ?::VARCHAR))
+
+query II
+EXECUTE postgres_params_ps(42, 'foo')
+----
+42	foo
+
+query II
+EXECUTE postgres_params_ps(NULL, 'longer text')
+----
+NULL	longer text
+
+query II
+EXECUTE postgres_params_ps(43, NULL)
+----
+43	NULL
+
+statement ok
+DEALLOCATE postgres_params_ps
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

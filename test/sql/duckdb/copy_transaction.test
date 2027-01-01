@@ -1,0 +1,134 @@
+# name: test/sql/duckdb/copy_transaction.test
+# description: test for transactions in odbc_copy()
+# group: [duckdb_copy_transaction]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CREATE TABLE duckdb_copy_transaction(a INTEGER PRIMARY KEY)')
+
+# nothing is inserted on failure
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_transaction', source_query='SELECT unnest([1, 2, 3, NULL])::INTEGER AS a', batch_size=1)
+----
+Invalid Input Error: 'SQLExecute' failed, query: 'INSERT INTO duckdb_copy_transaction (
+"a"
+) VALUES
+(?)', return: -1, diagnostics: 'HY000(0):
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT count(*) FROM duckdb_copy_transaction')
+----
+0
+
+# auto-commit mode is restored after the failure
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_copy_transaction VALUES (100)')
+
+# fails inside of a transaction
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'BEGIN TRANSACTION')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'ROLLBACK')
+
+# rows before the failure are kept
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_transaction', source_query='SELECT unnest([1, 2, 3, NULL])::INTEGER AS a', batch_size=1, copy_in_transaction=FALSE)
+----
+'SQLExecute' failed
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT a FROM duckdb_copy_transaction ORDER BY a')
+----
+1
+2
+3
+100
+
+# failure in the second chunk
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_transaction', source_query='SELECT CASE WHEN i <> 3000 THEN i + 1000 END::INTEGER AS a FROM range(5000) t(i)')
+----
+'SQLExecute' failed
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT count(*) FROM duckdb_copy_transaction')
+----
+4
+
+# created table is rolled back or kept together with the rows
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_transaction_new', create_table=TRUE, batch_size=1, column_types=MAP {'DUCKDB_TYPE_INTEGER': 'INTEGER NOT NULL'},
+  source_query='SELECT unnest([1, 2, NULL])::INTEGER AS a')
+----
+'SQLExecute' failed
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT * FROM duckdb_copy_transaction_new')
+----
+Table with name duckdb_copy_transaction_new does not exist!
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_transaction_new', create_table=TRUE, batch_size=1, copy_in_transaction=FALSE, column_types=MAP {'DUCKDB_TYPE_INTEGER': 'INTEGER NOT NULL'},
+  source_query='SELECT unnest([1, 2, NULL])::INTEGER AS a')
+----
+'SQLExecute' failed
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT a FROM duckdb_copy_transaction_new ORDER BY a')
+----
+1
+2
+
+query II
+SELECT completed, rows_processed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_transaction', source_query='SELECT i::INTEGER AS a FROM range(1000, 6000) t(i)', max_records_in_transaction=100)
+----
+false	2048
+false	4096
+true	5000
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT count(*) FROM duckdb_copy_transaction')
+----
+5004
+
+# the copy is stopped by LIMIT before it is completed: the transaction stays open
+
+query I
+SELECT rows_processed FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_transaction', source_query='SELECT i::INTEGER AS a FROM range(10000, 15000) t(i)') LIMIT 1
+----
+2048
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT count(*) FROM duckdb_copy_transaction')
+----
+7052
+
+statement ok
+SELECT odbc_rollback(getvariable('conn'))
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT count(*) FROM duckdb_copy_transaction')
+----
+5004
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_copy_transaction')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_copy_transaction_new')
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

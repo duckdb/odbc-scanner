@@ -1,0 +1,99 @@
+# name: test/sql/duckdb/query_dml.test
+# description: test for DDL and DML queries, invalid queries and options of odbc_query() function
+# group: [duckdb_query_dml]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+# queries without a result set return a single 'rowcount' row
+
+query II
+SELECT rowcount, typeof(rowcount) FROM odbc_query(getvariable('conn'), 'CREATE TABLE duckdb_query_dml(a INTEGER PRIMARY KEY)')
+----
+-1	BIGINT
+
+query I
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_query_dml VALUES (42)')
+----
+1
+
+query I
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_query_dml VALUES (?)', params=row(43))
+----
+1
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT a FROM duckdb_query_dml ORDER BY a')
+----
+42
+43
+
+# failures on execute
+
+statement error
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_query_dml VALUES (42)')
+----
+Invalid Input Error: 'SQLExecute' failed, query: 'INSERT INTO duckdb_query_dml VALUES (42)', return: -1, diagnostics: 'HY000(0):
+
+query I
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_query_dml VALUES (42)', ignore_exec_failure=TRUE)
+----
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT count(*) FROM duckdb_query_dml')
+----
+2
+
+# binding a query does not execute it
+
+query I
+SELECT column_name FROM (DESCRIBE FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_query_dml'))
+----
+rowcount
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT count(*) FROM duckdb_query_dml')
+----
+2
+
+# ignore_exec_failure does not apply to the failures on prepare
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT * FROM duckdb_query_dml_missing', ignore_exec_failure=TRUE)
+----
+Binder Error: 'SQLPrepare' failed, query: 'SELECT * FROM duckdb_query_dml_missing', return: -1, diagnostics: '42000(0):
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT 42', ignore_exec_failure=NULL, close_connection=NULL)
+----
+42
+
+statement error
+FROM odbc_query(getvariable('conn'), '')
+----
+Binder Error: 'SQLPrepare' failed, query: '', return: -1
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT 1; SELECT 2')
+----
+Cannot prepare multiple statements at once!
+
+statement error
+FROM odbc_query('${ODBC_CONN_STRING}', 'SELECT 42', close_connection=FALSE)
+----
+Binder Error: 'odbc_query' error: 'close_connection=FALSE' option cannot be specified along with a connection string
+
+statement error
+FROM odbc_query('Driver=fail;UID=foo;PWD=bar', 'SELECT 42')
+----
+Binder Error: 'SQLDriverConnect' failed, connection string: 'Driver=fail;UID=***;PWD=***', return: -1
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_query_dml')
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

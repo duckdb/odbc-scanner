@@ -1,0 +1,257 @@
+# name: test/sql/duckdb/copy_validation.test
+# description: test for validation of odbc_copy() options
+# group: [duckdb_copy_validation]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+query II
+SELECT column_name, column_type FROM (DESCRIBE FROM odbc_copy(getvariable('conn'), dest_table='a', source_query='FAIL'))
+----
+completed	BOOLEAN
+rows_processed	UBIGINT
+elapsed_seconds	FLOAT
+rows_per_second	FLOAT
+table_ddl	VARCHAR
+
+# connection
+
+statement error
+FROM odbc_copy(NULL, dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a')
+----
+Binder Error: 'odbc_copy' error: specified ODBC connection must be not NULL
+
+statement error
+FROM odbc_copy(42::BIGINT, dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a')
+----
+Binder Error: 'odbc_copy' error: ODBC connection not found on bind, id: 42
+
+statement error
+FROM odbc_copy(42, dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a')
+----
+Binder Error: 'odbc_copy' error: invalid first argument specified, type ID: 13, must be either 'BIGINT' as an output of 'odbc_connect()' (example: 'FROM odbc_query(getvariable('conn'), ...)') or an ODBC connection string (for one-off queries)
+
+statement error
+FROM odbc_copy('${ODBC_CONN_STRING}', dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', close_connection=FALSE)
+----
+Binder Error: 'odbc_copy' error: 'close_connection=FALSE' option cannot be specified along with a connection string
+
+statement error
+FROM odbc_copy('Driver=fail', dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a')
+----
+Binder Error: 'SQLDriverConnect' failed, connection string: 'Driver=fail', return: -1
+
+# source
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation')
+----
+Binder Error: 'odbc_copy' error: source queries list must be not empty
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_queries=[])
+----
+Binder Error: 'odbc_copy' error: source queries list must be not empty
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query=NULL, source_file=NULL, source_queries=NULL)
+----
+Binder Error: 'odbc_copy' error: source queries list must be not empty
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_queries=['SELECT 1', ' '])
+----
+Binder Error: 'odbc_copy' error: specified source query must be not empty, index: 1
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_queries=['SELECT 1', NULL])
+----
+Binder Error: 'odbc_copy' error: specified source query must be not empty, index: 1
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query=' ')
+----
+Binder Error: 'odbc_copy' error: specified source query must be not empty
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_file=' ')
+----
+Binder Error: 'odbc_copy' error: specified file path must be not empty
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_file='x', source_query='x')
+----
+Binder Error: 'odbc_copy' error: only a single one from the following options can be specified: 'source_file', 'source_query', 'source_queries'
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_file='x', source_queries=['x'])
+----
+Binder Error: 'odbc_copy' error: only a single one from the following options can be specified: 'source_file', 'source_query', 'source_queries'
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='x', source_queries=['x'])
+----
+Binder Error: 'odbc_copy' error: only a single one from the following options can be specified: 'source_file', 'source_query', 'source_queries'
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', source_conn_string=' ')
+----
+Binder Error: 'odbc_copy' error: specified DuckDB connection string must be not empty
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', source_limit=0)
+----
+Binder Error: 'odbc_copy' error: invalid source limit specified: 0, must be larger or equal to 2048 and be dividable by 2048 without a remainder
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', source_limit=1024)
+----
+Binder Error: 'odbc_copy' error: invalid source limit specified: 1024, must be larger or equal to 2048 and be dividable by 2048 without a remainder
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', source_limit=2049)
+----
+Binder Error: 'odbc_copy' error: invalid source limit specified: 2049, must be larger or equal to 2048 and be dividable by 2048 without a remainder
+
+# insert options
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', batch_size=3)
+----
+Binder Error: 'odbc_copy' error: invalid value specified for the 'batch_size' parameter: 3, supported values: 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', batch_size=4096)
+----
+Binder Error: 'odbc_copy' error: invalid value specified for the 'batch_size' parameter: 4096, supported values: 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a')
+----
+Binder Error: 'odbc_copy' error: either 'dest_table' or `dest_query` option must be specicifed
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='', dest_query='')
+----
+Binder Error: 'odbc_copy' error: either 'dest_table' or `dest_query` option must be specicifed
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_table='a', dest_query='b')
+----
+Binder Error: 'odbc_copy' error: 'dest_table' and `dest_query` options cannot be both specified in the same call
+
+# create table options
+
+statement error
+FROM odbc_copy(getvariable('conn'), source_query='SELECT 1 AS a', dest_query='b', create_table=TRUE)
+----
+Binder Error: 'odbc_copy' error: when 'create_table=TRUE' the 'dest_table' option must be specified
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', create_table=TRUE, column_types=MAP {})
+----
+Binder Error: 'odbc_copy' error: specified 'column_types' map must be non empty
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', create_table=TRUE, column_types=MAP {' ': 'INTEGER'})
+----
+Binder Error: 'odbc_copy' error: 'column_types' map keys must be not blank, index: 0
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', create_table=TRUE, column_types=MAP {'INTEGER': 'INTEGER'})
+----
+Binder Error: Unknown DuckDB type name specified: 'INTEGER'
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', create_table=TRUE, column_types=MAP {'DUCKDB_TYPE_INTEGER': ' '})
+----
+Binder Error: 'odbc_copy' error: 'column_types' map values must be not blank, index: 0
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', create_table=TRUE, column_types=MAP {'DUCKDB_TYPE_BIGINT': 'BIGINT', 'DUCKDB_TYPE_INTEGER': NULL})
+----
+Binder Error: 'odbc_copy' error: 'column_types' map values must be not NULL, index: 1
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', foobar=42)
+----
+Invalid named parameter "foobar"
+
+# failures on execution
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='FAIL')
+----
+Invalid Input Error: 'odbc_copy' error: source query failure, sql: 'FAIL', message: 'Parser Error: syntax error at or near "FAIL"
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT error(''boom'')')
+----
+Invalid Input Error: 'odbc_copy' error: source query failure, sql: 'SELECT error('boom')', message: 'Invalid Input Error: boom'
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_queries=['SELECT 1', 'FAIL', 'SELECT 1'])
+----
+Invalid Input Error: 'odbc_copy' error: source prep query failure, index: 1, sql: 'FAIL', message: 'Parser Error: syntax error at or near "FAIL"
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='FAIL', source_limit=2048)
+----
+sql: 'FAIL
+LIMIT 2048 OFFSET 0', message: 'Parser Error:
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_file='/nonexistent/it''s.csv')
+----
+Invalid Input Error: 'odbc_copy' error: source query failure, sql: 'SELECT * FROM '/nonexistent/it''s.csv'', message: 'IO Error:
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a', source_conn_string='/nonexistent/source.db')
+----
+Cannot open file
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a')
+----
+Table with name duckdb_copy_validation does not exist!
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1::BIGINT AS a', create_table=TRUE)
+----
+Invalid Input Error: 'odbc_copy' error: column type not recognized, id: 14, name: 'DUCKDB_TYPE_BIGINT'
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1::HUGEINT AS a', create_table=TRUE)
+----
+Invalid Input Error: 'odbc_copy' error: column type not recognized, id: 50, name: 'DUCKDB_TYPE_HUGEINT'
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT [1] AS a', create_table=TRUE, column_types=MAP {'DUCKDB_TYPE_LIST': 'INTEGER[]'})
+----
+Invalid Input Error: Cannot extract parameters from STRUCT: specified type is not supported, id: 101, index: 0
+
+# empty source has no columns
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='duckdb_copy_validation', source_query='SELECT 1 AS a WHERE FALSE', create_table=TRUE)
+----
+Table must have at least one column!
+
+# the created table is rolled back and the connection can be used
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT * FROM duckdb_copy_validation')
+----
+Table with name duckdb_copy_validation does not exist!
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT 42')
+----
+42
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

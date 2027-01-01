@@ -1,0 +1,20 @@
+[workspace]
+members = ["crates/odbc-defs", "crates/core", "crates/native"]
+default-members = ["crates/native"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# Its pregenerated bindings match the DuckDB build in TARGET_DUCKDB_VERSION (see the Makefile).
+duckdb-neo = { git = "https://github.com/duckdb/duckdb-rs", rev = "70b5fa1dc9782557f55d6142f20f4d2052d031d2", default-features = false }
+odbc-defs = { path = "crates/odbc-defs" }
+odbc_scanner_core = { path = "crates/core" }
+
+[profile.release]
+lto = true
+strip = true

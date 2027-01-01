@@ -1,0 +1,32 @@
+# name: test/sql/mssql/unnamed_columns.test
+# description: test for columns without a name with MSSQL
+# group: [mssql_unnamed_columns]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+query I
+SELECT column_name FROM (
+  DESCRIBE FROM odbc_query(getvariable('conn'), 'SELECT 1, 2 AS a, 3')
+)
+----
+C0
+a
+C2
+
+query II
+SELECT C2, C0 FROM odbc_query(getvariable('conn'), 'SELECT 1, 2 AS a, 3')
+----
+3	1
+
+query I
+SELECT C0 FROM odbc_query(getvariable('conn'), 'SELECT 42')
+----
+42
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

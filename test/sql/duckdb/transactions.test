@@ -1,0 +1,60 @@
+# name: test/sql/duckdb/transactions.test
+# description: test for transaction functions with DuckDB
+# group: [duckdb_transactions]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CREATE TABLE duckdb_transactions(a INTEGER)')
+
+query I
+SELECT odbc_begin_transaction(getvariable('conn'))
+----
+NULL
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_transactions VALUES (1)')
+
+query I
+SELECT odbc_rollback(getvariable('conn'))
+----
+NULL
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT count(*) FROM duckdb_transactions')
+----
+0
+
+statement ok
+SELECT odbc_begin_transaction(getvariable('conn'))
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_transactions VALUES (2)')
+
+query I
+SELECT odbc_commit(getvariable('conn'))
+----
+NULL
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT a FROM duckdb_transactions')
+----
+2
+
+# without autocommit there is always a transaction, even if it is empty
+
+query I
+SELECT odbc_rollback(getvariable('conn'))
+----
+NULL
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_transactions')
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

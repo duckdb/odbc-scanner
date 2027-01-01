@@ -1,0 +1,185 @@
+//! Fetching result columns into DuckDB vectors.
+//!
+//! ODBC delivers rows, DuckDB takes columns: a [`ColumnFetcher`] collects the values of its column for a chunk and then
+//! writes them at once.
+
+mod decimal;
+mod fixed;
+mod long;
+
+use duckdb_neo::{
+    Result,
+    types::{DateValue, TimeValue, TimestampNsValue, TimestampTzValue, TimestampValue},
+    vector::{Unknown, Vector, WritableNativeElement},
+};
+use odbc_defs::{
+    vendor::{SQL_SS_TIME2, SQL_SS_TIME2_STRUCT, SQL_SS_TIMESTAMPOFFSET_STRUCT},
+    *,
+};
+
+use self::{
+    decimal::DecimalFetcher,
+    fixed::FixedFetcher,
+    long::{BlobFetcher, TextFetcher},
+};
+use crate::{
+    column::{Column, ColumnKind},
+    odbc::{DataPart, Statement},
+    quirks::Quirks,
+    temporal::{Date, Time, Timestamp},
+    uuid::ToUuid,
+};
+
+/// The statement a column is fetched from.
+#[derive(Clone, Copy)]
+pub struct Source<'a> {
+    pub statement: &'a Statement,
+    pub query: &'a str,
+    pub quirks: &'a Quirks,
+}
+
+impl Source<'_> {
+    /// Whether the driver has more of the value than it returned.
+    fn is_truncated(self, part: DataPart) -> bool {
+        const TRUNCATED: &str = "01004";
+        part.with_info && self.statement.diagnostics().state == TRUNCATED
+    }
+}
+
+/// Fetches one column.
+pub trait ColumnFetcher: Send {
+    /// Prepares the statement for this column, after it was executed.
+    ///
+    /// # Safety
+    /// The fetcher must live for as long as rows are fetched from the statement, or until the column is bound again.
+    unsafe fn bind(&mut self, _source: Source<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    /// Forgets the values of a run that ended in the middle of a chunk.
+    fn reset(&mut self);
+
+    /// Reads the value of the current row.
+    fn fetch(&mut self, source: Source<'_>) -> Result<()>;
+
+    /// Moves the values read so far into the first rows of `vector`.
+    fn write(&mut self, vector: Vector<'_, Unknown>) -> Result<()>;
+}
+
+/// The position of a column and its type, for calls and errors.
+#[derive(Clone)]
+struct Place {
+    index: SQLUSMALLINT,
+    odbc_type: String,
+}
+
+/// The fetcher for the column at `index`, counted from 1.
+pub fn column_fetcher(column: &Column, kind: ColumnKind, index: SQLUSMALLINT) -> Box<dyn ColumnFetcher> {
+    let place = Place {
+        index,
+        odbc_type: column.odbc_type.to_string(),
+    };
+    match kind {
+        ColumnKind::Bool => Box::new(FixedFetcher::new(place, SQL_C_BIT, |bit: u8| bit == 1)),
+        ColumnKind::I8 => Box::new(FixedFetcher::new(place, SQL_C_STINYINT, |value: i8| value).bound_as(SQL_C_TINYINT)),
+        ColumnKind::U8 => Box::new(FixedFetcher::new(place, SQL_C_UTINYINT, |value: u8| value)),
+        ColumnKind::I16 => Box::new(FixedFetcher::new(place, SQL_C_SSHORT, |value: i16| value)),
+        ColumnKind::U16 => Box::new(FixedFetcher::new(place, SQL_C_USHORT, |value: u16| value)),
+        ColumnKind::I32 => Box::new(FixedFetcher::new(place, SQL_C_SLONG, |value: i32| value)),
+        ColumnKind::U32 => Box::new(FixedFetcher::new(place, SQL_C_ULONG, |value: u32| value)),
+        ColumnKind::I64 => Box::new(FixedFetcher::new(place, SQL_C_SBIGINT, |value: i64| value)),
+        ColumnKind::U64 => Box::new(FixedFetcher::new(place, SQL_C_UBIGINT, |value: u64| value)),
+        ColumnKind::F32 => Box::new(FixedFetcher::new(place, SQL_C_FLOAT, |value: f32| value)),
+        ColumnKind::F64 => Box::new(FixedFetcher::new(place, SQL_C_DOUBLE, |value: f64| value)),
+        ColumnKind::Decimal => Box::new(DecimalFetcher::new(place, &column.odbc_type)),
+        ColumnKind::Text => Box::new(TextFetcher::new(index)),
+        ColumnKind::Blob => Box::new(BlobFetcher::new(index)),
+        ColumnKind::Uuid => Box::new(FixedFetcher::new(place, SQL_C_GUID, SQLGUID::to_uuid)),
+        ColumnKind::Date => Box::new(FixedFetcher::new(place, SQL_C_TYPE_DATE, |date: SQL_DATE_STRUCT| {
+            DateValue::from(Date::from(date))
+        })),
+        ColumnKind::Time => Box::new(FixedFetcher::new(place, SQL_C_TYPE_TIME, |time: SQL_TIME_STRUCT| {
+            TimeValue::from(Time::from(time))
+        })),
+        ColumnKind::TimeWithFraction => {
+            let convert = |time: SQL_SS_TIME2_STRUCT| TimeValue::from(Time::from(time));
+            Box::new(FixedFetcher::new(place, SQL_C_BINARY, convert).reported_as(SQL_SS_TIME2))
+        }
+        ColumnKind::Timestamp => {
+            let convert = |timestamp: SQL_TIMESTAMP_STRUCT| TimestampValue::from(Timestamp::from(timestamp));
+            Box::new(FixedFetcher::new(place, SQL_C_TYPE_TIMESTAMP, convert))
+        }
+        ColumnKind::TimestampNs => Box::new(FixedFetcher::new(place, SQL_C_TYPE_TIMESTAMP, timestamp_ns)),
+        ColumnKind::TimestampWithOffset => Box::new(FixedFetcher::new(place, SQL_C_BINARY, timestamp_with_offset)),
+    }
+}
+
+/// Timestamps out of range become the closest one. The fraction counts away from the epoch.
+fn timestamp_ns(value: SQL_TIMESTAMP_STRUCT) -> TimestampNsValue {
+    let TimestampValue(micros) = Timestamp::from(SQL_TIMESTAMP_STRUCT { fraction: 0, ..value }).into();
+    let nanos = micros
+        .unsigned_abs()
+        .saturating_mul(1000)
+        .saturating_add(value.fraction.into());
+    let nanos = i64::try_from(nanos).unwrap_or(i64::MAX);
+    TimestampNsValue(if micros < 0 { -nanos } else { nanos })
+}
+
+fn timestamp_with_offset(value: SQL_SS_TIMESTAMPOFFSET_STRUCT) -> TimestampTzValue {
+    let TimestampValue(local) = Timestamp::from(value).into();
+    let offset_minutes = i64::from(value.timezone_hour) * 60 + i64::from(value.timezone_minute);
+    TimestampTzValue(local - offset_minutes * 60_000_000)
+}
+
+/// Writes a value of fixed size into each row of `vector`.
+fn write_values<T: WritableNativeElement<Write = T>>(
+    vector: Vector<'_, Unknown>,
+    values: impl ExactSizeIterator<Item = Option<T>>,
+) -> Result<()> {
+    let mut vector = vector.cast::<T>()?;
+    vector.set_size(values.len())?;
+    let mut writer = vector.writer()?;
+
+    for (row, value) in values.enumerate() {
+        writer.set_option(row, value.as_ref())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stamp(year: SQLSMALLINT, second: SQLUSMALLINT, fraction: SQLUINTEGER) -> SQL_TIMESTAMP_STRUCT {
+        SQL_TIMESTAMP_STRUCT {
+            year,
+            month: 1,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second,
+            fraction,
+        }
+    }
+
+    #[test]
+    fn nanosecond_timestamps_saturate() {
+        assert_eq!(timestamp_ns(stamp(1970, 1, 5)), TimestampNsValue(1_000_000_005));
+        assert_eq!(timestamp_ns(stamp(9999, 0, 0)), TimestampNsValue(i64::MAX));
+        assert_eq!(timestamp_ns(stamp(1, 0, 0)), TimestampNsValue(-i64::MAX));
+    }
+
+    #[test]
+    fn offsets_are_subtracted() {
+        let value = SQL_SS_TIMESTAMPOFFSET_STRUCT {
+            year: 1970,
+            month: 1,
+            day: 1,
+            hour: 2,
+            timezone_hour: 1,
+            timezone_minute: 30,
+            ..Default::default()
+        };
+        assert_eq!(timestamp_with_offset(value), TimestampTzValue(30 * 60_000_000));
+    }
+}

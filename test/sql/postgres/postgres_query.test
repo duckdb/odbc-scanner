@@ -1,0 +1,90 @@
+# name: test/sql/postgres/postgres_query.test
+# description: test for results and row counts of odbc_query() with PostgreSQL
+# group: [sql_postgres_query]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP TABLE IF EXISTS duckdb_test_pg_query')
+
+query I
+FROM odbc_query(getvariable('conn'), 'CREATE TABLE duckdb_test_pg_query(a INTEGER PRIMARY KEY, b TEXT)')
+----
+-1
+
+query I
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_pg_query SELECT i, CASE WHEN i % 2 = 0 THEN ''v'' || i END FROM generate_series(1, 5000) i')
+----
+5000
+
+query I
+FROM odbc_query(getvariable('conn'), 'UPDATE duckdb_test_pg_query SET b = ''u'' WHERE a > ?', params=row(4990))
+----
+10
+
+query I
+FROM odbc_query(getvariable('conn'), 'UPDATE duckdb_test_pg_query SET b = ''u'' WHERE 1 = 0')
+----
+0
+
+query II
+FROM odbc_query(getvariable('conn'), 'DELETE FROM duckdb_test_pg_query WHERE a > 4998 RETURNING a, b')
+----
+4999	u
+5000	u
+
+query III
+SELECT count(*), sum(a), count(b) FROM odbc_query(getvariable('conn'), 'SELECT a, b FROM duckdb_test_pg_query')
+----
+4998	12492501	2503
+
+query I
+SELECT a FROM odbc_query(getvariable('conn'), 'SELECT a FROM duckdb_test_pg_query ORDER BY a') LIMIT 2
+----
+1
+2
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT a, b FROM duckdb_test_pg_query WHERE a < 0')
+----
+
+statement error
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_pg_query VALUES (1, NULL)')
+----
+Invalid Input Error: 'SQLExecute' failed, query: 'INSERT INTO duckdb_test_pg_query VALUES (1, NULL)', return: -1, diagnostics: '23505(1): ERROR: duplicate key value violates unique constraint "duckdb_test_pg_query_pkey"
+
+query I
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_pg_query VALUES (1, NULL)', ignore_exec_failure=TRUE)
+----
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT 1 / (a - 1) AS q FROM duckdb_test_pg_query WHERE a < 3 ORDER BY a', ignore_exec_failure=TRUE)
+----
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT * FROM duckdb_test_pg_query_missing')
+----
+Binder Error: 'SQLNumResultCols' failed, query: 'SELECT * FROM duckdb_test_pg_query_missing', return: -1, diagnostics: '42P01(1): ERROR: relation "duckdb_test_pg_query_missing" does not exist
+
+query I
+FROM odbc_query(getvariable('conn'), 'DROP TABLE duckdb_test_pg_query')
+----
+-1
+
+# 500 columns
+
+statement ok
+SET VARIABLE wide_sql = (SELECT 'SELECT ' || string_agg(i || '::int AS c' || i, ', ' ORDER BY i) FROM range(500) t(i))
+
+query III
+SELECT c0, c255, c499 FROM odbc_query(getvariable('conn'), getvariable('wide_sql'))
+----
+0	255	499
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

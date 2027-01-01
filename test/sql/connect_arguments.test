@@ -1,0 +1,132 @@
+# name: test/sql/connect_arguments.test
+# description: test for validation of arguments of the functions that take an ODBC connection
+# group: [sql_connect_arguments]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+# arguments of odbc_connect()
+
+statement error
+SELECT odbc_connect('Driver=fail', 'foo', NULL)
+----
+Invalid Input Error: 'odbc_connect' error: specified password argument must be not NULL
+
+statement error
+SELECT odbc_connect('Driver=fail;Uid=foo', 'foo', 'bar')
+----
+Invalid Input Error: 'odbc_connect' error: username (UID) cannot be specified in both connection string and a separate argument
+
+statement error
+SELECT odbc_connect('Driver=fail;pwd=bar', 'foo', 'bar')
+----
+Invalid Input Error: 'odbc_connect' error: password (PWD) cannot be specified in both connection string and a separate argument
+
+# an escaped value hides the rest of the connection string
+
+statement error
+SELECT odbc_connect('Driver=fail;UID={foo;bar};Server=baz')
+----
+'SQLDriverConnect' failed, connection string: 'Driver=fail;UID=***', return: -1
+
+statement error
+SELECT odbc_connect('', 'foo', 'bar')
+----
+'SQLDriverConnect' failed, connection string: ';UID=***;PWD=***;', return: -1
+
+statement error
+SELECT odbc_connect(42)
+----
+Invalid Input Error: Cannot extract VARCHAR function argument: invalid column type: 13, expected: 25, column: 0, columns count: 1
+
+statement error
+SELECT odbc_connect('Driver=fail', 42)
+----
+Invalid Input Error: Cannot extract VARCHAR function argument: invalid column type: 13, expected: 25, column: 1, columns count: 2
+
+statement error
+SELECT odbc_connect('Driver=fail', MAP {'foo': 1})
+----
+Invalid Input Error: 'odbc_connect' error: specified connection attribute map keys must be INTEGER
+
+statement error
+SELECT odbc_connect('Driver=fail', MAP {})
+----
+Invalid Input Error: 'odbc_connect' error: specified connection attribute map keys must be INTEGER
+
+statement error
+SELECT odbc_connect('Driver=fail', NULL::MAP(INTEGER, INTEGER))
+----
+Invalid Input Error: 'odbc_connect' error: specified connection attribute map entries must not be NULL
+
+query I
+SELECT typeof(odbc_connect('${ODBC_CONN_STRING}'))
+----
+BIGINT
+
+# NULL access token and empty attributes are ignored
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}', NULL)
+
+query I
+SELECT odbc_close(getvariable('conn'))
+----
+NULL
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}', MAP {}::MAP(INTEGER, BIGINT))
+
+# not a running query
+
+query I
+SELECT odbc_cancel_query(getvariable('conn'))
+----
+false
+
+# closed connection
+
+query II
+SELECT odbc_close(getvariable('conn')), odbc_close(getvariable('conn'))
+----
+NULL	NULL
+
+query I
+SELECT odbc_close(getvariable('conn'))
+----
+NULL
+
+query I
+SELECT odbc_cancel_query(getvariable('conn'))
+----
+false
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT 42')
+----
+Binder Error: 'odbc_query' error: ODBC connection not found on bind, id:
+
+statement error
+FROM odbc_copy(getvariable('conn'), dest_table='foo', source_query='SELECT 42')
+----
+Binder Error: 'odbc_copy' error: ODBC connection not found on bind, id:
+
+statement error
+SELECT odbc_cancel_query(NULL)
+----
+Invalid Input Error: 'odbc_cancel_query' error: specified ODBC connection must be not NULL
+
+foreach function odbc_begin_transaction odbc_commit odbc_rollback
+
+statement error
+SELECT ${function}(getvariable('conn'))
+----
+error: open ODBC connection not found, id:
+
+statement error
+SELECT ${function}(NULL)
+----
+error: specified ODBC connection must be not NULL
+
+endloop

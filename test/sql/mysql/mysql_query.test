@@ -1,0 +1,110 @@
+# name: test/sql/mysql/mysql_query.test
+# description: test for results, row counts and parameter types of odbc_query() with MySQL
+# group: [sql_mysql_query]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP DATABASE IF EXISTS duckdb_test_query')
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'CREATE DATABASE duckdb_test_query')
+
+query I
+FROM odbc_query(getvariable('conn'), 'CREATE TABLE duckdb_test_query.t(id INT PRIMARY KEY, b BOOLEAN, i1 TINYINT, u1 TINYINT UNSIGNED, i2 SMALLINT, u2 SMALLINT UNSIGNED, i4 INT, u4 INT UNSIGNED, i8 BIGINT, u8 BIGINT UNSIGNED, f4 FLOAT, f8 DOUBLE, d DECIMAL(38,3), v VARCHAR(50) CHARACTER SET utf8mb4, bl BLOB, da DATE, tm TIME, dt DATETIME(6), dn DATETIME(6), dz DATETIME(6))')
+----
+0
+
+query I
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_query.t VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+  params=row(1, TRUE, (-128)::TINYINT, 255::UTINYINT, (-32768)::SMALLINT, 65535::USMALLINT, (-2147483648)::INTEGER, 4294967295::UINTEGER, (-9223372036854775808)::BIGINT, 18446744073709551615::UBIGINT,
+    1.5::FLOAT, 1e300::DOUBLE, (-12345678901234567890123456789012345.123)::DECIMAL(38,3), 'é😀', '\x00\x01\xFF'::BLOB, '2020-02-29'::DATE, '10:11:12.5'::TIME,
+    '2020-02-29 10:11:12.123456'::TIMESTAMP, '1969-12-31 10:11:12.123456'::TIMESTAMP_NS, '2020-02-29 10:11:12+02'::TIMESTAMPTZ))
+----
+1
+
+query I
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_query.t VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+  params=row(2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL))
+----
+1
+
+query IIIIIIIIIIIIIIIIIIII
+FROM odbc_query(getvariable('conn'), 'SELECT * FROM duckdb_test_query.t ORDER BY id')
+----
+1	1	-128	255	-32768	65535	-2147483648	4294967295	-9223372036854775808	18446744073709551615	1.5	1e+300	-12345678901234567890123456789012345.123	é😀	\x00\x01\xFF	2020-02-29	10:11:12	2020-02-29 10:11:12.123456	1969-12-31 10:11:12.123456	2020-02-29 08:11:12
+2	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL	NULL
+
+query IIII
+FROM odbc_query(getvariable('conn'), 'SELECT CAST(? AS CHAR) AS a, CAST(? AS CHAR) AS b, CAST(? AS CHAR) AS c, CAST(? AS CHAR) AS d', params=row(42, 1.5::DOUBLE, 0.1::FLOAT, 1.10::DECIMAL(5,2)))
+----
+42	1.5	0.100000001	1.10
+
+query I
+FROM odbc_query(getvariable('conn'), 'UPDATE duckdb_test_query.t SET i1 = 5')
+----
+2
+
+query I
+FROM odbc_query(getvariable('conn'), 'DELETE FROM duckdb_test_query.t WHERE 1 = 0')
+----
+0
+
+statement error
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_query.t(id) VALUES (1)')
+----
+Invalid Input Error: 'SQLExecute' failed, query: 'INSERT INTO duckdb_test_query.t(id) VALUES (1)', return: -1, diagnostics: '23000(1062):
+
+query I
+FROM odbc_query(getvariable('conn'), 'INSERT INTO duckdb_test_query.t(id) VALUES (1)', ignore_exec_failure=TRUE)
+----
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT * FROM duckdb_test_query.missing')
+----
+Binder Error: 'SQLPrepare' failed, query: 'SELECT * FROM duckdb_test_query.missing', return: -1, diagnostics: '42S02(1146):
+
+query I
+FROM odbc_query(getvariable('conn'), 'DELETE FROM duckdb_test_query.t')
+----
+2
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT id, v FROM duckdb_test_query.t')
+----
+
+# more than one chunk
+
+query III
+SELECT count(*), sum(a), count(b) FROM odbc_query(getvariable('conn'), '
+  WITH RECURSIVE s(a) AS (SELECT 0 UNION ALL SELECT a + 1 FROM s WHERE a < 99)
+  SELECT x.a * 100 + y.a AS a, CASE WHEN y.a % 2 = 0 THEN concat(''v'', y.a) END AS b FROM s x, s y
+')
+----
+10000	49995000	5000
+
+# 500 columns
+
+statement ok
+SET VARIABLE wide_sql = (SELECT 'SELECT ' || string_agg(i || ' AS c' || i, ', ' ORDER BY i) FROM range(500) t(i))
+
+query III
+SELECT c0, c255, c499 FROM odbc_query(getvariable('conn'), getvariable('wide_sql'))
+----
+0	255	499
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT NULL AS a, '''' AS b')
+----
+NULL	(empty)
+
+statement ok
+FROM odbc_query(getvariable('conn'), 'DROP DATABASE duckdb_test_query')
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

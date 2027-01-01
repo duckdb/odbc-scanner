@@ -1,0 +1,118 @@
+# name: test/sql/duckdb/type_varchar.test
+# description: test for DuckDB VARCHAR type
+# group: [duckdb_type_varchar]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+query III
+FROM odbc_query(getvariable('conn'), 'SELECT ''foo'', '''', NULL::VARCHAR')
+----
+foo	(empty)	NULL
+
+query III
+FROM odbc_query(getvariable('conn'), 'SELECT ?::VARCHAR, ?::VARCHAR, ?::VARCHAR', params=row('foo', '', NULL::VARCHAR))
+----
+foo	(empty)	NULL
+
+# characters of 1 to 4 bytes in UTF-8, the last ones are surrogate pairs in UTF-16
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ''aé€😀𝄞'', length(''aé€😀𝄞'')')
+----
+aé€😀𝄞	5
+
+query III
+FROM odbc_query(getvariable('conn'), 'SELECT ?::VARCHAR, length(?::VARCHAR), ascii(?::VARCHAR)', params=row('aé€😀𝄞', 'aé€😀𝄞', '😀'))
+----
+aé€😀𝄞	5	128512
+
+query I
+SELECT "naïve 😀" FROM odbc_query(getvariable('conn'), 'SELECT 42 AS "naïve 😀"')
+----
+42
+
+# lengths around the size of the fetch buffer, that is 4096 UTF-16 code units
+
+query II
+SELECT n, a = repeat('a', n) FROM odbc_query(getvariable('conn'), '
+  SELECT n, repeat(''a'', n) AS a FROM (VALUES (4094), (4095), (4096), (4097), (8190), (8191), (8192)) t(n) ORDER BY n
+')
+----
+4094	true
+4095	true
+4096	true
+4097	true
+8190	true
+8191	true
+8192	true
+
+# surrogate pair on the border of the fetch buffer
+
+query II
+SELECT p, a = repeat('x', p) || repeat('😀', 5000) FROM odbc_query(getvariable('conn'), '
+  SELECT p, repeat(''x'', p) || repeat(''😀'', 5000) AS a FROM (VALUES (0), (1)) t(p) ORDER BY p
+')
+----
+0	true
+1	true
+
+query I
+SELECT length(a) FROM odbc_query(getvariable('conn'), 'SELECT repeat(''a'', 5000000) AS a')
+----
+5000000
+
+query II
+SELECT a, b = repeat('ab😀', 100000) FROM odbc_query(getvariable('conn'),
+  'SELECT length(?::VARCHAR) AS a, ?::VARCHAR AS b',
+  params=row(repeat('ab😀', 100000), repeat('ab😀', 100000)))
+----
+300000	true
+
+# zero character inside of the text
+
+query I
+SELECT a = 'a' || chr(0) || 'b' FROM odbc_query(getvariable('conn'), 'SELECT ''a'' || chr(0) || ''b'' AS a')
+----
+true
+
+# text parameters end at the first zero character
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ?::VARCHAR, length(?::VARCHAR)', params=row('a' || chr(0) || 'b', 'a' || chr(0) || 'b'))
+----
+a	1
+
+# parameter is bound as SQL_WLONGVARCHAR
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ?::VARCHAR', params=row('foo'), var_len_params_long_threshold_bytes=1)
+----
+foo
+
+# the driver continues from the current position when the value is read again
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ''foo''', var_len_data_single_part=TRUE)
+----
+foo
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT repeat(''a'', 10000)', var_len_data_single_part=TRUE)
+----
+'SQLGetData' single part for VARCHAR failed due to inconsistent part length reported by the driver, column index: 1
+
+# numbers passed as text parameters are formatted before they are bound
+
+query IIII
+FROM odbc_query(getvariable('conn'), 'SELECT ?::VARCHAR, ?::VARCHAR, ?::VARCHAR, ?::VARCHAR',
+  params=row(42, (-9223372036854775808)::BIGINT, 1.5::DOUBLE, 0.1::FLOAT))
+----
+42	-9223372036854775808	1.5	0.100000001
+
+statement ok
+SELECT odbc_close(getvariable('conn'))

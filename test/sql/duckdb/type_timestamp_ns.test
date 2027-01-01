@@ -1,0 +1,116 @@
+# name: test/sql/duckdb/type_timestamp_ns.test
+# description: test for DuckDB TIMESTAMP_S, TIMESTAMP_MS, TIMESTAMP_NS and TIMESTAMPTZ types
+# group: [duckdb_type_timestamp_ns]
+
+require odbc_scanner
+
+require-env ODBC_CONN_STRING
+
+statement ok
+SET VARIABLE conn = odbc_connect('${ODBC_CONN_STRING}')
+
+query IIII
+FROM odbc_query(getvariable('conn'), '
+  SELECT
+    ''2020-12-31 12:34:56''::TIMESTAMP_S,
+    ''2020-12-31 12:34:56.123''::TIMESTAMP_MS,
+    ''2020-12-31 12:34:56.123456789''::TIMESTAMP_NS,
+    ''2020-12-31 12:34:56.5+02''::TIMESTAMPTZ
+')
+----
+2020-12-31 12:34:56	2020-12-31 12:34:56.123	2020-12-31 12:34:56.123456	2020-12-31 10:34:56.5
+
+query I
+SELECT DISTINCT column_type FROM (
+  DESCRIBE FROM odbc_query(getvariable('conn'), '
+    SELECT
+      ''2020-12-31 12:34:56''::TIMESTAMP_S AS c1,
+      ''2020-12-31 12:34:56''::TIMESTAMP_MS AS c2,
+      ''2020-12-31 12:34:56''::TIMESTAMP_NS AS c3,
+      ''2020-12-31 12:34:56+02''::TIMESTAMPTZ AS c4
+  ')
+)
+----
+TIMESTAMP
+
+# edges of the range, that can be passed through SQL_TIMESTAMP_STRUCT
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ''0001-01-01 00:00:00''::TIMESTAMP, ''9999-12-31 23:59:59.999999''::TIMESTAMP')
+----
+0001-01-01 00:00:00	9999-12-31 23:59:59.999999
+
+# timestamp_columns_as_timestamp_ns
+
+query II
+SELECT a, typeof(a) FROM odbc_query(getvariable('conn'),
+  'SELECT ''2020-12-31 12:34:56.123456''::TIMESTAMP AS a',
+  timestamp_columns_as_timestamp_ns=TRUE)
+----
+2020-12-31 12:34:56.123456	TIMESTAMP_NS
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT NULL::TIMESTAMP', timestamp_columns_as_timestamp_ns=TRUE)
+----
+NULL
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ''1969-12-31 12:34:56''::TIMESTAMP', timestamp_columns_as_timestamp_ns=TRUE)
+----
+1969-12-31 12:34:56
+
+# before 1970 the fraction is subtracted from the whole seconds
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ''1969-12-31 12:34:56.123456''::TIMESTAMP', timestamp_columns_as_timestamp_ns=TRUE)
+----
+1969-12-31 12:34:55.876544
+
+# values out of the TIMESTAMP_NS range
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ''2300-01-01''::TIMESTAMP, ''1600-01-01''::TIMESTAMP', timestamp_columns_as_timestamp_ns=TRUE)
+----
+infinity	-infinity
+
+# parameters
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ?::TIMESTAMP, ?::TIMESTAMP',
+  params=row('2020-12-31 12:34:56.123456789'::TIMESTAMP_NS, '1969-12-31 12:34:56.123456789'::TIMESTAMP_NS))
+----
+2020-12-31 12:34:56.123456	1969-12-31 12:34:56.123456
+
+query II
+FROM odbc_query(getvariable('conn'), 'SELECT ?::TIMESTAMP, ?::TIMESTAMP',
+  params=row('2020-12-31 12:34:56.123456+02'::TIMESTAMPTZ, NULL::TIMESTAMP_NS))
+----
+2020-12-31 10:34:56.123456	NULL
+
+statement error
+FROM odbc_query(getvariable('conn'), 'SELECT ?::TIMESTAMP', params=row('2020-12-31 12:34:56'::TIMESTAMP_S))
+----
+Cannot extract parameters from STRUCT value: specified type is not supported, ID: 17, index: 0
+
+# timestamp_max_fraction_precision counts the significant digits of the fraction in nanoseconds
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ?::TIMESTAMP',
+  params=row('2020-12-31 12:34:56.123456'::TIMESTAMP), timestamp_max_fraction_precision=3)
+----
+2020-12-31 12:34:56.123
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ?::TIMESTAMP',
+  params=row('2020-12-31 12:34:56.001234'::TIMESTAMP), timestamp_max_fraction_precision=3)
+----
+2020-12-31 12:34:56.00123
+
+query I
+FROM odbc_query(getvariable('conn'), 'SELECT ?::TIMESTAMP',
+  params=row('2020-12-31 12:34:56.123456'::TIMESTAMP), timestamp_max_fraction_precision=0)
+----
+2020-12-31 12:34:56
+
+statement ok
+SELECT odbc_close(getvariable('conn'))
